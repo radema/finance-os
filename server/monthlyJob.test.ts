@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PriceProvider } from "../engine/priceFetch.ts";
+import type { GoalDetailView } from "../engine/goalViews.ts";
+import type { FetchedPrice, PriceProvider } from "../engine/priceFetch.ts";
 import type { Settings } from "../engine/schemas.ts";
+import { fromScaled } from "../engine/units.ts";
 import type { DB } from "./db.ts";
 import { openDatabase } from "./db.ts";
 import { startServer } from "./index.ts";
 import type { MonthlyJobStatus } from "./monthlyJob.ts";
+import type { ReviewItem } from "./priceFetch.ts";
+import type { SnapshotView } from "./snapshots.ts";
 
 // The sample data has prices to 2026-10 and four goals. The app first runs on 2026-10-31.
 const NEW_MONTH = "2026-11-03";
@@ -38,8 +42,9 @@ describe("Monthly job", () => {
   let db: Kysely<DB>;
   let calls: { savedBefore: string[] }[];
   let failing: boolean;
+  let closes: Omit<FetchedPrice, "ticker">[];
 
-  /** Answers a month-end close for October, and records which months were saved at call time. */
+  /** Returns the configured closes and records which months were saved at call time. */
   const provider: PriceProvider = {
     async fetch(tickers) {
       const saved = await db
@@ -49,12 +54,7 @@ describe("Monthly job", () => {
         .execute();
       calls.push({ savedBefore: saved.map((row) => row.month) });
       if (failing) throw new Error("provider is down");
-      return tickers.map((ticker) => ({
-        ticker,
-        date: "2026-10-30",
-        close: 100,
-        currency: "EUR",
-      }));
+      return tickers.flatMap((ticker) => closes.map((close) => ({ ...close, ticker })));
     },
   };
 
@@ -90,10 +90,15 @@ describe("Monthly job", () => {
       (row) => row.month,
     );
 
+  const snapshots = async () => (await call<SnapshotView[]>("GET", "/api/snapshots")).body;
+  const reviews = async () =>
+    (await call<{ items: ReviewItem[] }>("GET", "/api/prices/review")).body.items;
+
   beforeEach(async () => {
     dataDir = mkdtempSync(join(tmpdir(), "gbi-monthly-"));
     calls = [];
     failing = false;
+    closes = [{ date: "2026-10-30", close: 100, currency: "EUR" }];
     // First run: sample data and a provider product. This start is not in a new month, so it has
     // nothing to run: the sample data does not exist yet when it starts.
     await start("2026-10-31");
@@ -178,5 +183,98 @@ describe("Monthly job", () => {
       lastRunFailed: false,
     });
     expect(await savedMonths()).toContain("2026-10");
+  });
+
+  it.each(["2026-10-15", "2026-10-30"])(
+    "retries after accepting a reviewed close and preserves saved history (stored quote %s)",
+    async (priceDate) => {
+      const productId = "p-world-etf";
+      await db
+        .updateTable("product")
+        .set({ priceSource: "provider", ticker: "WORLD-STUB.MI" })
+        .where("id", "=", productId)
+        .execute();
+      const previousPrice = await db
+        .updateTable("pricePoint")
+        .set({ priceDate, source: "provider" })
+        .where("productId", "=", productId)
+        .where("month", "=", "2026-10")
+        .returning("priceScaled")
+        .executeTakeFirstOrThrow();
+      const close = 153.92;
+      closes = [{ date: "2026-10-30", close, currency: "EUR" }];
+
+      await start(NEW_MONTH);
+      expect(await startupRun(NEW_MONTH)).toMatchObject({ lastRunFailed: true });
+      expect(await snapshots()).toEqual([]);
+      const { body: car } = await call<GoalDetailView>("GET", "/api/goal-detail?id=g-car");
+      const units = car.holdings.find((holding) => holding.productId === productId)?.units ?? 0;
+      expect(units).toBeGreaterThan(0);
+      const september = await call<SnapshotView>("POST", "/api/snapshots", { month: "2026-09" });
+      expect(september.body).toMatchObject({ month: "2026-09", source: "saved" });
+      const { body: settings } = await call<Settings>("GET", "/api/settings");
+      expect(
+        (await call("PUT", "/api/settings", { ...settings, seed: settings.seed + 1 })).status,
+      ).toBe(200);
+
+      const id = `${productId}|2026-10`;
+      expect(await reviews()).toContainEqual(
+        expect.objectContaining({ id, reason: "move-above-25" }),
+      );
+      expect((await call("POST", "/api/prices/review/accept", { id })).status).toBe(200);
+      expect((await call("POST", "/api/jobs/monthly/run")).body).toMatchObject({
+        ran: true,
+        snapshotsSaved: 1,
+        failed: false,
+      });
+      const [savedSeptember, october] = await snapshots();
+      expect(savedSeptember).toEqual(september.body);
+      expect(october).toMatchObject({ month: "2026-10", source: "saved" });
+      expect(october?.assumptionsHash).not.toBe(september.body.assumptionsHash);
+      expect(october?.goals.find((goal) => goal.goalId === "g-car")?.value).toBeCloseTo(
+        car.value + units * (close - fromScaled(previousPrice.priceScaled)),
+      );
+    },
+  );
+
+  it("blocks a persisted review when the provider no longer returns that month's close", async () => {
+    closes = [{ date: "2026-10-30", close: 100, currency: "USD" }];
+    await start("2026-10-31");
+    expect(await startupRun("2026-10-31")).toMatchObject({ lastRunFailed: false });
+    expect(await reviews()).toMatchObject([{ month: "2026-10", reason: "non-eur" }]);
+    await shutdown();
+
+    closes = [{ date: NEW_MONTH, close: 100, currency: "EUR" }];
+    await start(NEW_MONTH);
+    expect(await startupRun(NEW_MONTH)).toMatchObject({ lastRunFailed: true });
+    expect(await savedMonths()).not.toContain("2026-10");
+    expect(await reviews()).toMatchObject([{ month: "2026-10", reason: "non-eur" }]);
+
+    closes.push({ date: "2026-10-15", close: 100, currency: "EUR" });
+    expect((await call("POST", "/api/jobs/monthly/run")).body).toMatchObject({
+      ran: true,
+      failed: true,
+    });
+    expect(await savedMonths()).not.toContain("2026-10");
+    expect(await reviews()).toMatchObject([{ date: "2026-10-30", reason: "non-eur" }]);
+
+    const correction = await call("POST", "/api/prices/import", {
+      text: "date,ticker,price\n2026-10,STUB.MI,100",
+      fileName: "october.csv",
+    });
+    expect(correction.status).toBe(200);
+    expect((await call("POST", "/api/jobs/monthly/run")).body).toMatchObject({
+      ran: true,
+      failed: false,
+    });
+    expect(await savedMonths()).toContain("2026-10");
+  });
+
+  it("saves the previous month when only the current month's close is in review", async () => {
+    closes.push({ date: NEW_MONTH, close: 100, currency: "USD" });
+    await start(NEW_MONTH);
+    expect(await startupRun(NEW_MONTH)).toMatchObject({ lastRunFailed: false });
+    expect(await savedMonths()).toContain("2026-10");
+    expect(await reviews()).toMatchObject([{ month: "2026-11", reason: "non-eur" }]);
   });
 });

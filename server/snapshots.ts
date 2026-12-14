@@ -67,19 +67,20 @@ async function store(
   hash: string,
   goals: SnapshotGoal[],
 ): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    if (source === "saved") {
-      await trx
-        .deleteFrom("snapshot")
-        .where("month", "=", month)
-        .where("source", "=", "recomputed")
-        .execute();
-    }
-    await trx
-      .insertInto("snapshot")
-      .values({ month, source, assumptionsHash: hash, results: JSON.stringify(goals) })
+  if (!db.isTransaction) {
+    return db.transaction().execute((trx) => store(trx, month, source, hash, goals));
+  }
+  if (source === "saved") {
+    await db
+      .deleteFrom("snapshot")
+      .where("month", "=", month)
+      .where("source", "=", "recomputed")
       .execute();
-  });
+  }
+  await db
+    .insertInto("snapshot")
+    .values({ month, source, assumptionsHash: hash, results: JSON.stringify(goals) })
+    .execute();
 }
 
 /**
