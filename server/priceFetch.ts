@@ -130,6 +130,8 @@ export async function fetchPrices(
       for (const close of monthEndCloses(fetched.rows)) {
         const month = close.date.slice(0, 7);
         const id = `${product.id}|${month}`;
+        // A partial response cannot resolve the review of a later close.
+        if (state.review.some((item) => item.id === id && item.date > close.date)) continue;
         const previous = await trx
           .selectFrom("pricePoint")
           .select("priceScaled")

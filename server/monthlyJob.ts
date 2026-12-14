@@ -1,8 +1,10 @@
 import type { Kysely } from "kysely";
 import { z } from "zod";
+import { addMonths } from "../engine/months.ts";
 import type { PriceProvider } from "../engine/priceFetch.ts";
+import { toScaled } from "../engine/units.ts";
 import type { DB } from "./db.ts";
-import { fetchPrices } from "./priceFetch.ts";
+import { fetchPrices, readReviewList } from "./priceFetch.ts";
 import type { Router } from "./router.ts";
 import { ensureSnapshots } from "./snapshots.ts";
 
@@ -54,12 +56,34 @@ async function saveState(db: Kysely<DB>, state: State): Promise<void> {
     .execute();
 }
 
+async function hasUnresolvedMonthEndPrice(db: Kysely<DB>, month: string): Promise<boolean> {
+  const pending = (await readReviewList(db)).filter((item) => item.month === month);
+  if (pending.length === 0) return false;
+
+  const prices = await db
+    .selectFrom("pricePoint")
+    .select(["productId", "priceDate", "priceScaled", "source"])
+    .where("month", "=", month)
+    .execute();
+  const byProduct = new Map(prices.map((price) => [price.productId, price]));
+  return pending.some((item) => {
+    const price = byProduct.get(item.productId);
+    if (!price) return true;
+    if (price.source === "manual" || price.priceDate > item.date) return false;
+    if (price.priceDate < item.date) return true;
+    // A re-fetch may flag the same EUR close again after it has already been accepted.
+    return (
+      price.source === "provider" &&
+      (item.currency !== "EUR" || price.priceScaled !== toScaled(item.price))
+    );
+  });
+}
+
 /**
  * Fetches month-end prices, then saves the previous month's snapshot and catches up older months.
  * Prices come first: a saved snapshot never changes, so it must not be taken before its month-end
- * price is in. When the fetch fails (a provider error for any product), the snapshots are skipped
- * and the run is recorded as failed, so the next start or a manual run tries again. Nothing throws:
- * a failure never stops the app.
+ * price is in. A provider error or a review that leaves the previous month without its close
+ * skips the snapshots and marks the run as failed, allowing a retry.
  *
  * @returns Counts and `failed`. The run is recorded in the `meta` table.
  */
@@ -81,8 +105,13 @@ export async function runMonthlyJob({
     if (fetch.errors.length > 0) {
       result.failed = true;
     } else {
-      const { saved, recomputed } = await ensureSnapshots(db, today);
-      result.snapshotsSaved = saved.length + recomputed.length;
+      const previousMonth = addMonths(today.slice(0, 7), -1);
+      const snapshots = await db.transaction().execute(async (trx) => {
+        if (await hasUnresolvedMonthEndPrice(trx, previousMonth)) return null;
+        return ensureSnapshots(trx, today);
+      });
+      if (snapshots === null) result.failed = true;
+      else result.snapshotsSaved = snapshots.saved.length + snapshots.recomputed.length;
     }
   } catch (error) {
     console.error("Monthly job failed:", error);
