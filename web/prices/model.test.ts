@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parsePriceCsv } from "../../engine/priceCsv.ts";
 import { formatPrice } from "../money.ts";
 import {
   brokerBody,
@@ -7,8 +8,23 @@ import {
   changedBrokerRows,
   priceText,
   priceToSave,
+  RECOVERY_CSV_DELIMITER,
+  recoveryCsv,
   sourceOptions,
 } from "./model.ts";
+
+it.each(["123,45", "123.45"])("imports a prepared recovery row with price %s", (price) => {
+  const product = 'Fund; "Balanced"';
+  const text = recoveryCsv("2026-11", product) + price;
+  expect(
+    parsePriceCsv(text, {
+      delimiter: RECOVERY_CSV_DELIMITER,
+      decimal: "auto",
+      dateFormat: "iso",
+      format: "long",
+    }),
+  ).toEqual([{ date: "2026-11-30", product, price: 123.45 }]);
+});
 
 describe("month grid price text (AC-89)", () => {
   it("shows a stored price in the format of the read-only cells", () => {

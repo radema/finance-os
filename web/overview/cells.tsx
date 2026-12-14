@@ -12,6 +12,7 @@ import { FanChart } from "../independence/FiCharts.tsx";
 import { Motif, type MotifKind } from "../Motif.tsx";
 import { formatAmount, formatEuro, formatPercent, formatSignedAmount } from "../money.ts";
 import { goalDetailHref } from "../nav.ts";
+import { priceRecoveryHref } from "../prices/model.ts";
 import { PriceFreshnessPill } from "../prices/PriceFreshnessPill.tsx";
 import { Alert as ErrorNote } from "../setup/ui.tsx";
 import { gapText, nextTicketText, percentText } from "../tracking/model.ts";
@@ -117,10 +118,12 @@ export function PlanCell({ plan }: { plan: OverviewView["plan"] }) {
 
 export function AttentionCell({
   alerts,
+  recoveryHref,
   error,
   onDismiss,
 }: {
   alerts: readonly Alert[];
+  recoveryHref?: string;
   error: string | undefined;
   onDismiss: (alert: Alert) => void;
 }) {
@@ -131,7 +134,9 @@ export function AttentionCell({
         {alerts.map((alert) => (
           <li key={`${alert.ruleId}|${alert.scope.kind}|${alert.key}`}>
             <div className="alert-rule">
-              <a href={hrefOf(alertRoute(alert))}>{alert.name}</a>
+              <a href={(alert.ruleId === "R5" && recoveryHref) || hrefOf(alertRoute(alert))}>
+                {alert.name}
+              </a>
               <SeverityChip severity={alert.severity} />
             </div>
             <p className="sub">{alert.condition}</p>
@@ -152,6 +157,7 @@ export function OperationalCell({
   onRetry,
   dismissError,
   stalePrices,
+  priceRecovery,
   onDismiss,
 }: {
   alerts: readonly Alert[] | undefined;
@@ -160,8 +166,12 @@ export function OperationalCell({
   onRetry: () => void;
   dismissError: string | undefined;
   stalePrices: OverviewView["stalePrices"];
+  priceRecovery: OverviewView["priceRecovery"];
   onDismiss: (alert: Alert) => void;
 }) {
+  const missing = new Set(priceRecovery.products.map(({ productId }) => productId));
+  const pricesHref = hrefOf(OVERVIEW_ROUTES.prices);
+  const recoveryHref = missing.size ? priceRecoveryHref(priceRecovery.month) : undefined;
   return (
     <>
       {loadError ? (
@@ -174,31 +184,42 @@ export function OperationalCell({
       ) : null}
       {loading && !alerts ? <p className="note">Loading alerts…</p> : null}
       {alerts ? (
-        <AttentionCell alerts={alerts} error={dismissError} onDismiss={onDismiss} />
+        <AttentionCell
+          alerts={alerts}
+          recoveryHref={recoveryHref}
+          error={dismissError}
+          onDismiss={onDismiss}
+        />
       ) : (
         <ErrorNote message={dismissError} />
       )}
       {stalePrices.length ? (
         <>
           <p>
-            <a href={hrefOf(OVERVIEW_ROUTES.prices)}>Prices needing an update</a>
+            <a href={recoveryHref ?? pricesHref}>Prices needing an update</a>
           </p>
           <ul className="prices">
             {stalePrices.map((price) => (
               <li key={price.productId}>
-                <a href={hrefOf(OVERVIEW_ROUTES.prices)}>{price.name}</a>
+                <a href={missing.has(price.productId) ? recoveryHref : pricesHref}>{price.name}</a>
                 <PriceFreshnessPill age={price.age} />
               </li>
             ))}
           </ul>
         </>
       ) : null}
+      {recoveryHref && !stalePrices.length ? (
+        <p>
+          <a href={recoveryHref}>Recover {priceRecovery.month} month-end prices</a>
+        </p>
+      ) : null}
       {!loading &&
       !loadError &&
       !dismissError &&
       alerts &&
       !alerts.length &&
-      !stalePrices.length ? (
+      !stalePrices.length &&
+      !missing.size ? (
         <p className="note">
           Nothing needs attention. <a href={hrefOf(OVERVIEW_ROUTES.prices)}>View prices</a>.
         </p>

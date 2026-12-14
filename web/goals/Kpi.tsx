@@ -9,12 +9,14 @@ export function Kpi({
   label,
   value,
   note,
+  action,
   href,
 }: {
   id?: string;
   label: ReactNode;
   value: string;
   note?: ReactNode;
+  action?: ReactNode;
   href?: string;
 }) {
   const text = (
@@ -30,11 +32,13 @@ export function Kpi({
       <a className="kpi-main" href={href}>
         {text}
       </a>
+      {action}
     </div>
   ) : (
     <div className="kpi" id={id}>
       <div className="kpi-label">{label}</div>
       {text}
+      {action}
     </div>
   );
 }

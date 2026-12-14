@@ -13,7 +13,11 @@
   position: absolute;
   inset: 0;
 }
-.kpi-link .term {
+.kpi-action {
+  position: relative;
+}
+.kpi-link .term,
+.kpi-action {
   z-index: 1;
 }
 .kpi-link:hover,

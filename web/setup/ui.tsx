@@ -86,7 +86,7 @@ export function Resource<T>({
   loaded,
   children,
 }: {
-  loaded: Loaded<T>;
+  loaded: Pick<Loaded<T>, "data" | "error" | "reload">;
   children: (data: T) => ReactNode;
 }) {
   if (loaded.data !== undefined) return <>{children(loaded.data)}</>;
