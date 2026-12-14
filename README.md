@@ -46,6 +46,10 @@ npm install -g .
 gbi
 ```
 
+The build creates the app bundle. The global install adds the `gbi` launcher. If your shell still
+reports `gbi: command not found`, add the `bin` directory under the path printed by `npm prefix -g`
+to your `PATH`.
+
 `gbi` starts the server at **http://127.0.0.1:8716**, prints the URL and data directory, and opens
 your default browser. Press **Ctrl+C** in the terminal to stop it. On an empty installation, use
 **Load the sample data** to explore with synthetic records.
