@@ -1,6 +1,9 @@
+import { monthEnd } from "../../engine/months.ts";
+import { PRICE_LONG_COLUMNS } from "../../engine/priceCsv.ts";
 import { canUseProvider, PRICE_SOURCES } from "../../engine/schemas.ts";
 import { num } from "../forms.ts";
 import { formatPrice } from "../money.ts";
+import { PRICES_ROUTE } from "../nav.ts";
 import type { PriceOverviewRow } from "./types.ts";
 
 /** The text of an editable month cell: the format of the read-only cells, so both read alike. */
@@ -56,4 +59,13 @@ export function brokerBody(productId: string, fields: { units: string; date: str
     units: empty ? null : num(fields.units),
     date: empty ? null : fields.date || null,
   };
+}
+
+export const priceRecoveryHref = (month: string): string => `#/${PRICES_ROUTE}?month=${month}`;
+
+export const RECOVERY_CSV_DELIMITER = ";";
+
+export function recoveryCsv(month: string, identifier: string): string {
+  const product = identifier.replaceAll('"', '""');
+  return `${PRICE_LONG_COLUMNS.join(RECOVERY_CSV_DELIMITER)}\n${monthEnd(month)}${RECOVERY_CSV_DELIMITER}"${product}"${RECOVERY_CSV_DELIMITER}`;
 }

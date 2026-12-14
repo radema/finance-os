@@ -15,7 +15,7 @@ describe("GET /api/overview", () => {
 
   beforeEach(async () => {
     dataDir = mkdtempSync(join(tmpdir(), "gbi-overview-"));
-    const server = await startServer({ dataDir, port: 0, today: "2026-10-31" });
+    const server = await startServer({ dataDir, port: 0, today: "2026-12-10" });
     stop = server.close;
     url = server.url;
   });
@@ -39,6 +39,62 @@ describe("GET /api/overview", () => {
     });
     expect(view.plan.latest).toBeNull();
     expect(view.stalePrices).toEqual([]);
+  });
+
+  it("tracks the November gaps and the reporting month through CSV recovery", async () => {
+    expect((await fetch(`${url}/api/sample-data`, { method: "POST" })).ok).toBe(true);
+    const overview = () => get<OverviewView>("/api/overview");
+    const recovery = () =>
+      get<{ recovery: OverviewView["priceRecovery"] }>("/api/prices/recovery?month=2026-11").then(
+        ({ recovery }) => recovery,
+      );
+    const importRows = (rows: string) =>
+      fetch(`${url}/api/prices/import`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text: `date;product;price\n${rows}`,
+          fileName: "recovery.csv",
+        }),
+      });
+
+    const before = await overview();
+    expect(before.asOf).toBe("2026-10-31");
+    expect(before.priceRecovery.month).toBe("2026-11");
+    expect(await recovery()).toEqual(before.priceRecovery);
+
+    const identifiers = before.priceRecovery.products.map(({ identifier }) => identifier);
+    expect(identifiers).toContain("ZZ0000000011");
+    expect(identifiers).toContain("ZZ0000000029");
+    const otherRows = identifiers.filter(
+      (id) => id !== null && !["ZZ0000000011", "ZZ0000000029"].includes(id),
+    );
+    expect((await importRows(otherRows.map((id) => `2026-11-30;${id};100`).join("\n"))).ok).toBe(
+      true,
+    );
+    expect((await recovery()).products).toHaveLength(2);
+
+    expect((await importRows("2026-11-30;ZZ0000000011;")).status).toBe(400);
+    expect((await recovery()).products).toHaveLength(2);
+    const saved = await importRows("2026-11-30;ZZ0000000011;123,45");
+    expect(saved.ok).toBe(true);
+    expect(await saved.json()).toMatchObject({ rowsImported: 1, rowsRead: 1 });
+    const grid = await get<{
+      rows: { productId: string; prices: Record<string, { price: number }> }[];
+    }>("/api/prices/grid");
+    expect(
+      grid.rows.find(({ productId }) => productId === "p-world-etf")?.prices["2026-11"]?.price,
+    ).toBe(123.45);
+    const partial = await overview();
+    expect(partial.asOf).toBe("2026-11-30");
+    expect(partial.priceRecovery.products.map(({ productId }) => productId)).toEqual([
+      "p-mixed-etf",
+    ]);
+    expect(partial.stalePrices.map(({ productId }) => productId)).not.toContain("p-world-etf");
+    expect(await recovery()).toEqual(partial.priceRecovery);
+
+    expect((await importRows("2026-11-30;ZZ0000000029;52.25")).ok).toBe(true);
+    expect((await overview()).priceRecovery.products).toEqual([]);
   });
 
   it("shows the number of the screen each one links to", async () => {

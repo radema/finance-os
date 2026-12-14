@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { PriceRecovery } from "../../engine/overviewView.ts";
+import { monthSchema } from "../../engine/schemas.ts";
 import { api, messageOf, useLoad } from "../api.ts";
+import { hashParams } from "../hashQuery.ts";
 import { formatUnitPrice } from "../money.ts";
 import { Alert, Card, ProductTag, Resource } from "../setup/ui.tsx";
 import { CsvImport } from "./CsvImport.tsx";
@@ -16,9 +19,29 @@ const SOURCE_LABEL: Record<PriceSource, string> = {
   manual: "Manual",
 };
 
+const recoveryMonthFromHash = () => monthSchema.safeParse(hashParams().get("month")).data;
+
 /** Operations > Prices: source and last price per product, month-end grid, CSV import, positions. */
 export function PricesScreen() {
-  const overview = useLoad<PriceOverviewRow[]>("/api/prices/overview");
+  const [recoveryMonth, setRecoveryMonth] = useState(recoveryMonthFromHash);
+  useEffect(() => {
+    const onChange = () => setRecoveryMonth(recoveryMonthFromHash());
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  return <PriceContent key={recoveryMonth} recoveryMonth={recoveryMonth} />;
+}
+
+function PriceContent({ recoveryMonth }: { recoveryMonth?: string }) {
+  const overview = useLoad<
+    PriceOverviewRow[] | { rows: PriceOverviewRow[]; recovery: PriceRecovery }
+  >(recoveryMonth ? `/api/prices/recovery?month=${recoveryMonth}` : "/api/prices/overview");
+  const status = overview.data;
+  const rows = { ...overview, data: Array.isArray(status) ? status : status?.rows };
+  const recovery = {
+    ...overview,
+    data: overview.error || Array.isArray(status) ? undefined : status?.recovery,
+  };
   // A bump of this key makes the grid load again after an import or a typed price.
   const [gridKey, setGridKey] = useState(0);
   const [error, setError] = useState<string>();
@@ -55,8 +78,11 @@ export function PricesScreen() {
       <div className="tag">Operations</div>
       <h1 className="title">Prices</h1>
 
+      {recoveryMonth ? (
+        <CsvImport recoveryMonth={recoveryMonth} onImported={changed} recovery={recovery} />
+      ) : null}
       <Card title="Price source per product" motif="entries">
-        <Resource loaded={overview}>
+        <Resource loaded={rows}>
           {(rows) =>
             rows.length === 0 ? (
               <p className="note">No products yet. Add a product in Setup first.</p>
@@ -127,8 +153,8 @@ export function PricesScreen() {
       {/* Both counters start at 0 and bump together: the name in each key keeps the cards apart. */}
       <OnlinePrices key={`review-${reviewKey}`} onChanged={changed} />
       <MonthGrid key={`grid-${gridKey}`} onChanged={overview.reload} />
-      <CsvImport onImported={changed} />
-      <Resource loaded={overview}>
+      {!recoveryMonth ? <CsvImport onImported={changed} /> : null}
+      <Resource loaded={rows}>
         {(rows) => <Positions products={rows} onSaved={overview.reload} />}
       </Resource>
     </>

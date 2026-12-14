@@ -7,7 +7,7 @@ import type { Product } from "../engine/schemas.ts";
 import type { DB } from "./db.ts";
 import { openDatabase } from "./db.ts";
 import { startServer } from "./index.ts";
-import { importPrices, loadPriceOverview, storePrice } from "./prices.ts";
+import { importPrices, loadPriceOverview, loadPriceStatus, storePrice } from "./prices.ts";
 import type { PricePointTable } from "./schema.ts";
 
 const point = (over: Partial<PricePointTable> = {}): PricePointTable => ({
@@ -58,6 +58,39 @@ describe("storePrice and importPrices", () => {
   afterEach(async () => {
     await db.destroy();
     rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it("only offers CSV identifiers that resolve to the intended product", async () => {
+    await db
+      .insertInto("product")
+      .values([
+        { ...PRODUCT_ROW, id: "p3", name: "VWCE.MI" },
+        { ...PRODUCT_ROW, id: "p4", name: "Another fund", ticker: "SHARED" },
+        { ...PRODUCT_ROW, id: "p5", name: "One more fund", ticker: "SHARED" },
+      ])
+      .execute();
+    const { recovery } = await loadPriceStatus(db, "2026-12-10");
+    expect(recovery.products).toEqual(
+      expect.arrayContaining([
+        { productId: "p3", name: "VWCE.MI", identifier: null },
+        { productId: "p4", name: "Another fund", identifier: "Another fund" },
+        { productId: "p5", name: "One more fund", identifier: "One more fund" },
+      ]),
+    );
+  });
+
+  it("keeps daily provider freshness separate from closed-month recovery", async () => {
+    await db
+      .updateTable("product")
+      .set({ priceSource: "provider" })
+      .where("id", "=", "p1")
+      .execute();
+    await storePrice(db, point({ month: "2026-11", priceDate: "2026-11-30" }), {
+      explicitRefetch: false,
+    });
+    const { rows, recovery } = await loadPriceStatus(db, "2026-12-10");
+    expect(rows.find(({ productId }) => productId === "p1")?.age.old).toBe(true);
+    expect(recovery.products.map(({ productId }) => productId)).not.toContain("p1");
   });
 
   describe("storePrice", () => {

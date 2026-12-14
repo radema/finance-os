@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CsvError } from "../engine/csv.ts";
 import { holdingsAt } from "../engine/holdings.ts";
 import { addMonths, monthEnd, monthsEnding } from "../engine/months.ts";
+import type { PriceRecovery } from "../engine/overviewView.ts";
 import { priceAge } from "../engine/priceAge.ts";
 import type { PriceCsvOptions, PriceRow } from "../engine/priceCsv.ts";
 import { latestPerMonth, parsePriceCsv } from "../engine/priceCsv.ts";
@@ -20,7 +21,7 @@ import { loadDocument } from "./documents.ts";
 import type { Router } from "./router.ts";
 import { HttpError } from "./router.ts";
 import { findOr404 } from "./rows.ts";
-import type { ImportBatchTable, PricePointTable } from "./schema.ts";
+import type { ImportBatchTable, PricePointTable, ProductTable } from "./schema.ts";
 import { loadLedger } from "./transactions.ts";
 
 /** How many months the month-end grid shows. */
@@ -70,6 +71,26 @@ export interface PriceImportResult {
   unknownProducts: string[];
 }
 
+function priceProductMatcher(
+  products: readonly Pick<ProductTable, "id" | "name" | "isin" | "ticker">[],
+  requireUnique = false,
+) {
+  const upper = (text: string) => text.trim().toUpperCase();
+  const index = (key: (p: (typeof products)[number]) => string) => {
+    const ids = new Map<string, string>();
+    for (const product of products) {
+      const identifier = key(product);
+      if (identifier) ids.set(identifier, requireUnique && ids.has(identifier) ? "" : product.id);
+    }
+    return ids;
+  };
+  const byIsin = index((p) => upper(p.isin));
+  const byTicker = index((p) => upper(p.ticker));
+  const byName = index((p) => p.name);
+  return (text: string) =>
+    byIsin.get(upper(text)) ?? byTicker.get(upper(text)) ?? byName.get(text.trim());
+}
+
 /**
  * Stores CSV prices as one `prices` ImportBatch, in one transaction. Products match by ISIN, then
  * ticker, then exact name. A CSV price overwrites any stored price of that product and month; the
@@ -90,14 +111,7 @@ export async function importPrices(
       .selectFrom("product")
       .select(["id", "name", "isin", "ticker"])
       .execute();
-    const upper = (text: string) => text.trim().toUpperCase();
-    const index = (key: (p: (typeof products)[number]) => string) =>
-      new Map(products.filter((p) => key(p) !== "").map((p) => [key(p), p.id]));
-    const byIsin = index((p) => upper(p.isin));
-    const byTicker = index((p) => upper(p.ticker));
-    const byName = index((p) => p.name);
-    const match = (text: string) =>
-      byIsin.get(upper(text)) ?? byTicker.get(upper(text)) ?? byName.get(text.trim());
+    const match = priceProductMatcher(products);
 
     const unknownProducts = new Set<string>();
     const known: (PriceRow & { productId: string })[] = [];
@@ -194,20 +208,35 @@ const brokerUnitsBody = z
   });
 const gridQuery = z.object({ through: monthSchema.optional() });
 
-/** Each product with its last price and the age flag of that price. */
-export async function loadPriceOverview(db: Kysely<DB>, today: string) {
+/** Freshness and exact month-end gaps share the same historical-position exclusion. */
+export async function loadPriceStatus(
+  db: Kysely<DB>,
+  today: string,
+  month = addMonths(today.slice(0, 7), -1),
+) {
+  const recovery: PriceRecovery = { month, products: [] };
   const products = await db.selectFrom("product").selectAll().orderBy("name").execute();
   const points = await db.selectFrom("pricePoint").selectAll().orderBy("month", "desc").execute();
   const { thresholds } = await loadDocument(db, "settings", settingsSchema);
   const holdings = holdingsAt(await loadLedger(db), today).accountUnits;
   const weights = await db.selectFrom("allocationWeight").selectAll().execute();
-  return products.map((product) => {
+  const match = priceProductMatcher(products, true);
+  const rows = products.map((product) => {
     const own = points.filter((p) => p.productId === product.id);
     const last = own[0];
     const historicalOnly =
       holdings.has(product.id) &&
       (holdings.get(product.id) ?? 0) === 0 &&
       !weights.some((weight) => weight.productId === product.id && weight.weight > 0);
+    if (!historicalOnly && !own.some((point) => point.month === month)) {
+      recovery.products.push({
+        productId: product.id,
+        name: product.name,
+        identifier:
+          [product.isin, product.ticker, product.name].find((text) => match(text) === product.id) ??
+          null,
+      });
+    }
     return {
       productId: product.id,
       name: product.name,
@@ -223,6 +252,12 @@ export async function loadPriceOverview(db: Kysely<DB>, today: string) {
       brokerUnitsDate: product.brokerUnitsDate,
     };
   });
+  return { rows, recovery };
+}
+
+/** Each product with its last price and the age flag of that price. */
+export async function loadPriceOverview(db: Kysely<DB>, today: string) {
+  return (await loadPriceStatus(db, today)).rows;
 }
 
 /** Prices: month-end grid, manual entry, CSV import, source per product, broker units. */
@@ -262,6 +297,9 @@ export function registerPriceRoutes(router: Router, db: Kysely<DB>, today: () =>
     };
   });
 
+  router.route("GET", "/api/prices/recovery", z.object({ month: monthSchema }), ({ month }) =>
+    loadPriceStatus(db, today(), month),
+  );
   router.route("GET", "/api/prices/overview", z.object({}), () => loadPriceOverview(db, today()));
 
   // The price date of a typed price is the clock date for the current month, else the month's last day.

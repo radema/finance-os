@@ -7,7 +7,7 @@ import { keyNumbersOf } from "../engine/overviewView.ts";
 import type { DB } from "./db.ts";
 import { loadWorld } from "./goalViews.ts";
 import { loadIndependence } from "./independence.ts";
-import { loadPriceOverview } from "./prices.ts";
+import { loadPriceStatus } from "./prices.ts";
 import type { Router } from "./router.ts";
 import { loadPerformanceInput, loadPlanVsActual, performanceFor } from "./tracking.ts";
 
@@ -22,6 +22,7 @@ async function loadOverview(db: Kysely<DB>, today: string): Promise<OverviewView
 
   const plan = await loadPlanVsActual(db, today);
   const next = plan.next;
+  const prices = await loadPriceStatus(db, today);
 
   return {
     asOf: monthEnd(world.month),
@@ -40,7 +41,8 @@ async function loadOverview(db: Kysely<DB>, today: string): Promise<OverviewView
         minTicket: next.minTicket,
       },
     },
-    stalePrices: (await loadPriceOverview(db, today))
+    priceRecovery: prices.recovery,
+    stalePrices: prices.rows
       .filter(({ age }) => age.old)
       .map(({ productId, name, age }) => ({ productId, name, age })),
   };

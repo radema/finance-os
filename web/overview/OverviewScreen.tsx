@@ -5,6 +5,7 @@ import { api, messageOf, useLoad } from "../api.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { Kpi } from "../goals/Kpi.tsx";
 import { formatAmount } from "../money.ts";
+import { priceRecoveryHref } from "../prices/model.ts";
 import { Resource } from "../setup/ui.tsx";
 import { MISSING, percentText } from "../tracking/model.ts";
 import { Cell, FiCell, GoalsCell, OperationalCell, PlanCell } from "./cells.tsx";
@@ -32,13 +33,15 @@ export function Dashboard({ view }: { view: OverviewView }) {
   };
   const { keyNumbers: key, goals, fi } = view;
   const track = goalsOnTrack(goals);
+  const reportingMonth = view.asOf.slice(0, 7);
+  const missing = view.priceRecovery.products.length;
 
   return (
     <>
       <div className="tag">Overview</div>
       <h1 className="title">Overview</h1>
       <p className="unit">
-        Values at the end of {view.asOf.slice(0, 7)}. Every number links to its screen.
+        Values at the end of {reportingMonth}. Every number links to its screen.
       </p>
 
       <h2 className="exhibit-title">{actionTitle(track, key.netWorth)}</h2>
@@ -48,12 +51,20 @@ export function Dashboard({ view }: { view: OverviewView }) {
           label="Net worth"
           value={amountOrDash(key.netWorth)}
           note="An old price is still counted."
+          action={
+            missing > 0 ? (
+              <a className="sub kpi-action" href={priceRecoveryHref(view.priceRecovery.month)}>
+                {missing} {missing === 1 ? "product needs" : "products need"} a price for{" "}
+                {view.priceRecovery.month}
+              </a>
+            ) : undefined
+          }
           href={hrefOf(ROUTES.netWorth)}
         />
         <Kpi
-          label="Market change this month"
+          label={`Market change in ${reportingMonth}`}
           value={signedAmount(key.marketChange)}
-          note="Change in value minus the money put in this month."
+          note="Change in value minus the money put in during the reporting month."
           href={hrefOf(ROUTES.marketChange)}
         />
         <Kpi
@@ -94,6 +105,7 @@ export function Dashboard({ view }: { view: OverviewView }) {
             onRetry={alerts.reload}
             dismissError={error}
             stalePrices={view.stalePrices}
+            priceRecovery={view.priceRecovery}
             onDismiss={dismiss}
           />
         </Cell>

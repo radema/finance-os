@@ -15,6 +15,11 @@ export interface OverviewKeyNumbers {
   ytdTwr: number | null;
   fiWealth: number | null;
 }
+export interface PriceRecovery {
+  month: string;
+  products: { productId: string; name: string; identifier: string | null }[];
+}
+
 export interface OverviewView {
   asOf: string;
   keyNumbers: OverviewKeyNumbers;
@@ -28,6 +33,7 @@ export interface OverviewView {
       "goalId" | "goalName" | "slot" | "amount" | "wait" | "minTicket"
     > | null;
   };
+  priceRecovery: PriceRecovery;
   stalePrices: { productId: string; name: string; age: PriceAge }[];
 }
 

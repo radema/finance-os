@@ -46,8 +46,14 @@ describe("Overview dashboard", () => {
       fi: fi(null),
       plan,
       stalePrices: [],
+      priceRecovery: {
+        month: "2026-11",
+        products: [{ productId: "p", name: "Fund", identifier: "Fund" }],
+      },
     };
     const html = renderToStaticMarkup(<Dashboard view={view} />);
+    expect(html).toContain("#/operations/prices?month=2026-11");
+    expect(html).toContain("1 product needs a price for 2026-11");
     expect(html.match(/<section class="card cell"/g)).toHaveLength(4);
     for (const label of [
       "Goals",
@@ -55,7 +61,7 @@ describe("Overview dashboard", () => {
       "Operational",
       "Financial independence",
       "Net worth",
-      "Market change this month",
+      "Market change in 2026-10",
       "TWR",
       "FI wealth",
       "Goals on track",
@@ -123,6 +129,7 @@ describe("Overview dashboard", () => {
       loadError: "Failed",
       onRetry: () => {},
       dismissError: undefined,
+      priceRecovery: { month: "2026-09", products: [] },
       stalePrices: [{ productId: "p", name: "Old fund", age: { old: true, reason: "Old" } }],
       onDismiss: () => {},
     };
