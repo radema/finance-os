@@ -23,7 +23,9 @@ Rename a script and you update this list in the same PR.
     pnpm dev              # server + Vite dev UI
     pnpm test             # Vitest (unit, property, architecture)
     pnpm gate             # the full gate, see below
-    pnpm build && gbi     # build the bundle and start the installed app
+    pnpm build            # build the bundle
+    npm install -g .      # after the first build, install the gbi launcher globally
+    pnpm build && gbi     # rebuild and start after the global install
 
 ## Gate
 
