@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { PerformanceScopesView, PerformanceView } from "../../engine/trackingViews.ts";
 import { useLoad } from "../api.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { Kpi } from "../goals/Kpi.tsx";
+import { hashParams } from "../hashQuery.ts";
 import { formatAmount, formatPercent } from "../money.ts";
+import { GOALS_HISTORY_ROUTE, goalDetailHref, PERFORMANCE_ROUTE } from "../nav.ts";
 import { Card, Resource, SelectField } from "../setup/ui.tsx";
 import { Exhibit } from "./Exhibit.tsx";
 import {
@@ -11,6 +13,7 @@ import {
   lineColour,
   MISSING,
   markColour,
+  normalizeScopeKey,
   percentText,
   scopeKey,
   scopeOfKey,
@@ -268,8 +271,19 @@ function ScopesTable({ scopes }: { scopes: PerformanceScopesView }) {
 /** Analysis > Performance: returns, drawdown and value per scope, and a table of all scopes. */
 export function PerformanceScreen() {
   const scopes = useLoad<PerformanceScopesView>("/api/performance/scopes");
-  const [key, setKey] = useState("all");
-  const view = useLoad<PerformanceView>(`/api/performance?${scopeQuery(scopeOfKey(key))}`);
+  const [key, setKey] = useState(() => normalizeScopeKey(hashParams().get("scope")));
+  useEffect(() => {
+    const onHashChange = () => setKey(normalizeScopeKey(hashParams().get("scope")));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+  const selectScope = (next: string) => {
+    const normalized = normalizeScopeKey(next);
+    setKey(normalized);
+    window.location.replace(`#/${PERFORMANCE_ROUTE}?scope=${encodeURIComponent(normalized)}`);
+  };
+  const selectedScope = scopeOfKey(key);
+  const view = useLoad<PerformanceView>(`/api/performance?${scopeQuery(selectedScope)}`);
   const options = (
     scopes.data?.rows ?? [{ scope: { kind: "all" as const }, label: "All goals" }]
   ).map((row) => ({ value: scopeKey(row.scope), label: row.label }));
@@ -288,7 +302,13 @@ export function PerformanceScreen() {
                 {current.asOf.slice(0, 7)}.
               </p>
               <div className="scope-bar">
-                <SelectField label="Scope" value={key} onChange={setKey} options={options} />
+                <SelectField label="Scope" value={key} onChange={selectScope} options={options} />
+                {selectedScope.kind === "bucket" ? (
+                  <>
+                    <a href={goalDetailHref(selectedScope.goalId)}>Goal detail</a>
+                    <a href={`#/${GOALS_HISTORY_ROUTE}`}>Goal history</a>
+                  </>
+                ) : null}
               </div>
               {summary ? (
                 <>

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Goal } from "../../engine/schemas.ts";
 import { api, messageOf, useLoad } from "../api.ts";
 import { DateInput } from "../DateInput.tsx";
 import { eurosToCents } from "../forms.ts";
 import { formatEuro } from "../money.ts";
+import { useRevealForm } from "../revealForm.ts";
 import {
   Alert,
   Card,
@@ -30,11 +31,16 @@ interface Balance {
 }
 const types = ["contribution", "withdrawal", "transfer", "fee", "tax", "income"];
 
-export function CashMovements() {
+export function CashMovements({
+  actionRequest,
+}: {
+  actionRequest?: { kind: "deposit" | "buy"; tick: number };
+}) {
   const goals = useLoad<Goal[]>("/api/goals");
   const clock = useLoad<{ today: string }>("/api/today");
   const movements = useLoad<Movement[]>("/api/cash-movements");
   const balances = useLoad<Balance[]>("/api/bucket-cash");
+  const { formRef, reveal } = useRevealForm("card");
   const [date, setDate] = useState("");
   const [goalId, setGoalId] = useState("");
   const [toGoalId, setToGoalId] = useState("");
@@ -42,6 +48,12 @@ export function CashMovements() {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (actionRequest?.kind !== "deposit") return;
+    setType("contribution");
+    reveal();
+  }, [actionRequest, reveal]);
   const options = (goals.data ?? []).map((g) => ({ value: g.id, label: g.name }));
   const name = (id: string) => options.find((g) => g.value === id)?.label ?? id;
   const reload = () => {
@@ -93,6 +105,7 @@ export function CashMovements() {
         )}
       </Resource>
       <form
+        ref={formRef}
         className="form-grid"
         onSubmit={(event) => {
           event.preventDefault();
