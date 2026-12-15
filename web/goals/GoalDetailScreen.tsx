@@ -293,7 +293,7 @@ function GoalNav({ goalId }: { goalId: string }) {
       >
         Performance
       </a>
-      <a href={`#/${GOALS_HISTORY_ROUTE}?goal=${encodeURIComponent(goalId)}`}>Goal history</a>
+      <a href={`#/${GOALS_HISTORY_ROUTE}`}>Goal history</a>
       {goals && goals.length > 1 ? (
         <select
           aria-label="Switch goal"
@@ -351,9 +351,7 @@ function FutureAllocation({ goalId }: { goalId: string }) {
                             return (
                               <tr key={row.productId}>
                                 <td>
-                                  <a href={`#/setup/products?name=${encodeURIComponent(name)}`}>
-                                    {name}
-                                  </a>{" "}
+                                  <a href="#/setup/products">{name}</a>{" "}
                                   {product ? <ProductTag regime={product.regime} /> : null}
                                 </td>
                                 <td className="num">{row.weight}</td>
@@ -367,17 +365,19 @@ function FutureAllocation({ goalId }: { goalId: string }) {
                       </table>
                     </div>
                   )}
-                  <p className="sub">
-                    {isPension ? (
-                      <>
-                        Managed in <a href={`#/${PENSION_ROUTE}`}>Pension</a>.
-                      </>
-                    ) : (
-                      <>
-                        Edit in <a href="#/setup/allocation">Setup → Allocation</a>.
-                      </>
-                    )}
-                  </p>
+                  {pensionPlan.data !== undefined ? (
+                    <p className="sub">
+                      {isPension ? (
+                        <>
+                          Managed in <a href={`#/${PENSION_ROUTE}`}>Pension</a>.
+                        </>
+                      ) : (
+                        <>
+                          Edit in <a href="#/setup/allocation">Setup → Allocation</a>.
+                        </>
+                      )}
+                    </p>
+                  ) : null}
                 </>
               );
             }}
@@ -468,10 +468,7 @@ function Detail({ goal }: { goal: GoalDetailView }) {
                 {goal.holdings.map((row) => (
                   <tr key={row.productId}>
                     <td>
-                      <a href={`#/setup/products?name=${encodeURIComponent(row.name)}`}>
-                        {row.name}
-                      </a>{" "}
-                      <ProductTag regime={row.regime} />
+                      <a href="#/setup/products">{row.name}</a> <ProductTag regime={row.regime} />
                     </td>
                     <td className="num">{formatQuantity(row.units)}</td>
                     <td className="num">

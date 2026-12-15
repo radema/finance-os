@@ -306,11 +306,7 @@ export function PerformanceScreen() {
                 {selectedScope.kind === "bucket" ? (
                   <>
                     <a href={goalDetailHref(selectedScope.goalId)}>Goal detail</a>
-                    <a
-                      href={`#/${GOALS_HISTORY_ROUTE}?goal=${encodeURIComponent(selectedScope.goalId)}`}
-                    >
-                      Goal history
-                    </a>
+                    <a href={`#/${GOALS_HISTORY_ROUTE}`}>Goal history</a>
                   </>
                 ) : null}
               </div>
