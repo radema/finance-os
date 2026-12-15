@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { type RevealFormRef, type RevealScope, useRevealForm } from "./revealForm.ts";
 import { ConfirmButton } from "./setup/ui.tsx";
 
@@ -14,6 +14,8 @@ export interface RowEditor<R> {
   copy: (row: R) => void;
   /** Leaves Edit or Duplicate: Save, Cancel, and Delete of the row in the form call it. */
   stop: () => void;
+  /** Reveals the form without starting an edit or copy. */
+  reveal: () => void;
 }
 
 export interface RowEditorOptions<R> {
@@ -40,10 +42,10 @@ export function useRowEditor<R>(options: RowEditorOptions<R>): RowEditor<R> {
     clear?.();
     reveal();
   };
-  const stop = () => {
+  const stop = useCallback(() => {
     setEditing(undefined);
     setCopying(undefined);
-  };
+  }, []);
   return {
     formRef,
     editing,
@@ -51,6 +53,7 @@ export function useRowEditor<R>(options: RowEditorOptions<R>): RowEditor<R> {
     edit: (row) => start(row, false),
     copy: (row) => start(row, true),
     stop,
+    reveal,
   };
 }
 

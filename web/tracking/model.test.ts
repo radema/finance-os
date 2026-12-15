@@ -6,6 +6,7 @@ import {
   historyOf,
   metricOf,
   nextTicketText,
+  normalizeScopeKey,
   scopeKey,
   scopeOfKey,
   scopeQuery,
@@ -95,6 +96,14 @@ describe("scope keys", () => {
   it("builds the query of the performance route", () => {
     expect(scopeQuery({ kind: "all" })).toBe("scope=all");
     expect(scopeQuery({ kind: "bucket", goalId: "a b" })).toBe("scope=bucket&goalId=a+b");
+  });
+
+  it("normalizes scope keys from the URL hash", () => {
+    expect(normalizeScopeKey(undefined)).toBe("all");
+    expect(normalizeScopeKey("")).toBe("all");
+    expect(normalizeScopeKey("bucket:")).toBe("all");
+    expect(normalizeScopeKey("allExceptPension")).toBe("allExceptPension");
+    expect(normalizeScopeKey("bucket:house")).toBe("bucket:house");
   });
 });
 

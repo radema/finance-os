@@ -38,6 +38,25 @@ describe("Positions table (AC-89)", () => {
     expect(html).not.toContain("Unsaved changes");
     expect(html).toContain(">Saved<");
   });
+
+  it("links each bucket holding a product to its goal detail page", () => {
+    const multiGoalHtml = renderToStaticMarkup(
+      createElement(PositionsTable, {
+        products: [product("a", "World")],
+        holdings: {
+          accounts: [{ productId: "a", units: 10, pmc: 100 }],
+          buckets: [
+            { goalId: "house", productId: "a", units: 6 },
+            { goalId: "pension", productId: "a", units: 4 },
+          ],
+        },
+        goalName: (id) => (id === "house" ? "House" : "Pension"),
+        onSaved: () => {},
+      }),
+    );
+    expect(multiGoalHtml).toContain('href="#/goals/detail/house"');
+    expect(multiGoalHtml).toContain('href="#/goals/detail/pension"');
+  });
 });
 
 describe("month grid input (AC-89)", () => {

@@ -5,6 +5,7 @@ import { DateInput } from "../DateInput.tsx";
 import { checkFields } from "../formErrors.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { formatQuantity, formatUnitPrice } from "../money.ts";
+import { goalDetailHref } from "../nav.ts";
 import { Card, DecimalInput, ProductTag, Resource, SaveStatus } from "../setup/ui.tsx";
 import { type BrokerEdits, brokerBody, brokerFields, changedBrokerRows } from "./model.ts";
 import type { PriceOverviewRow } from "./types.ts";
@@ -99,9 +100,13 @@ export function PositionsTable({ products, holdings, goalName, onSaved }: Positi
                   <td>
                     {parts.length === 0
                       ? "–"
-                      : parts
-                          .map((b) => `${goalName(b.goalId)}: ${formatQuantity(b.units)}`)
-                          .join(", ")}
+                      : parts.map((b, index) => (
+                          <span key={b.goalId}>
+                            {index > 0 ? ", " : null}
+                            <a href={goalDetailHref(b.goalId)}>{goalName(b.goalId)}</a>
+                            {`: ${formatQuantity(b.units)}`}
+                          </span>
+                        ))}
                   </td>
                   <td className="num">
                     <DecimalInput

@@ -10,6 +10,7 @@ import { copyOfTransaction } from "../duplicate.ts";
 import { checkFields, type FieldErrors } from "../formErrors.ts";
 import { eurosToCents } from "../forms.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
+import { hashParams } from "../hashQuery.ts";
 import { formatEuro, formatPercent, formatPrice, formatQuantity } from "../money.ts";
 import type { RevealFormRef } from "../revealForm.ts";
 import { RowActions, useRowEditor } from "../rowEditor.tsx";
@@ -58,6 +59,16 @@ interface LastPrice {
   priceDate: string;
 }
 
+interface ActionRequest {
+  kind: "deposit" | "buy";
+  tick: number;
+}
+
+const actionFromHash = (): ActionRequest | undefined => {
+  const raw = hashParams().get("action");
+  return raw === "deposit" || raw === "buy" ? { kind: raw, tick: 0 } : undefined;
+};
+
 /** The form of Add. It starts from a row for Edit (`editing`) or Duplicate (`copying`). */
 function AddForm({
   editing,
@@ -68,6 +79,8 @@ function AddForm({
   commission,
   pensionPlan,
   formRef,
+  actionRequest,
+  onReveal,
   onSaved,
   onCancel,
 }: {
@@ -84,6 +97,8 @@ function AddForm({
   pensionPlan: PensionPlan | null | undefined;
   /** On the form element: Edit and Duplicate reveal it. */
   formRef: RevealFormRef;
+  actionRequest?: ActionRequest;
+  onReveal: () => void;
   onSaved: () => void;
   /** Edit and Duplicate: leave the form without saving. */
   onCancel: () => void;
@@ -111,6 +126,12 @@ function AddForm({
   const [flow, setFlow] = useState(start.flow);
   const [priceNote, setPriceNote] = useState<string>();
   const { errors, alert, reject, fail, clear } = useFormErrors<FormKey>(LABELS, API_KEYS);
+
+  useEffect(() => {
+    if (actionRequest?.kind !== "buy" || from) return;
+    setType("buy");
+    onReveal();
+  }, [actionRequest, from, onReveal]);
 
   // The price starts from the product's last price; the user can still change it. An edited or
   // duplicated row keeps its own price until the product changes.
@@ -333,8 +354,25 @@ export function TransactionsScreen() {
   const [goalFilter, setGoalFilter] = useState("");
   const [yearFilter, setYearFilter] = useState("");
   const [error, setError] = useState<string>();
+  const [actionRequest, setActionRequest] = useState<ActionRequest | undefined>(actionFromHash);
   const editor = useRowEditor<Transaction>({});
-  const { editing, copying } = editor;
+  const { editing, copying, stop } = editor;
+
+  const triggerAction = (kind: "deposit" | "buy") => {
+    if (kind === "buy") stop();
+    setActionRequest((current) => ({ kind, tick: (current?.tick ?? 0) + 1 }));
+  };
+
+  useEffect(() => {
+    const syncAction = () => {
+      const next = actionFromHash();
+      if (!next) return;
+      if (next.kind === "buy") stop();
+      setActionRequest((current) => ({ kind: next.kind, tick: (current?.tick ?? 0) + 1 }));
+    };
+    window.addEventListener("hashchange", syncAction);
+    return () => window.removeEventListener("hashchange", syncAction);
+  }, [stop]);
 
   const query = new URLSearchParams();
   if (goalFilter) query.set("goalId", goalFilter);
@@ -359,6 +397,14 @@ export function TransactionsScreen() {
     <>
       <div className="tag">Operations</div>
       <h1 className="title">Transactions</h1>
+      <div className="actions">
+        <button className="btn" type="button" onClick={() => triggerAction("deposit")}>
+          Record a deposit
+        </button>
+        <button className="btn" type="button" onClick={() => triggerAction("buy")}>
+          Record a buy
+        </button>
+      </div>
 
       <Resource loaded={goals}>
         {(goalList) => (
@@ -383,6 +429,8 @@ export function TransactionsScreen() {
                           commission={plan}
                           pensionPlan={pensionPlan.data}
                           formRef={editor.formRef}
+                          actionRequest={actionRequest}
+                          onReveal={editor.reveal}
                           onSaved={() => {
                             editor.stop();
                             list.reload();
@@ -403,7 +451,7 @@ export function TransactionsScreen() {
         Opening positions are managed in{" "}
         <a href="#/operations/import?tab=portfolio">Current portfolio</a>.
       </p>
-      <CashMovements />
+      <CashMovements actionRequest={actionRequest} />
       <Card title="Transactions" motif="entries">
         <div className="inline-form">
           <SelectField

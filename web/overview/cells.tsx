@@ -11,7 +11,7 @@ import { StatusChip } from "../goals/StatusChip.tsx";
 import { FanChart } from "../independence/FiCharts.tsx";
 import { Motif, type MotifKind } from "../Motif.tsx";
 import { formatAmount, formatEuro, formatPercent, formatSignedAmount } from "../money.ts";
-import { goalDetailHref } from "../nav.ts";
+import { goalDetailHref, TRANSACTIONS_ROUTE } from "../nav.ts";
 import { priceRecoveryHref } from "../prices/model.ts";
 import { PriceFreshnessPill } from "../prices/PriceFreshnessPill.tsx";
 import { Alert as ErrorNote } from "../setup/ui.tsx";
@@ -224,6 +224,14 @@ export function OperationalCell({
           Nothing needs attention. <a href={hrefOf(OVERVIEW_ROUTES.prices)}>View prices</a>.
         </p>
       ) : null}
+      <div className="actions">
+        <a className="btn" href={hrefOf(`${TRANSACTIONS_ROUTE}?action=deposit`)}>
+          Record a deposit
+        </a>
+        <a className="btn" href={hrefOf(`${TRANSACTIONS_ROUTE}?action=buy`)}>
+          Record a buy
+        </a>
+      </div>
     </>
   );
 }

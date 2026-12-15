@@ -1,14 +1,22 @@
 import type { CSSProperties } from "react";
 import type { GoalAnalysis, GoalDetailView } from "../../engine/goalViews.ts";
 import { isZeroWidth } from "../../engine/outcomeChart.ts";
-import type { Goal } from "../../engine/schemas.ts";
+import type { AllocationRow, Goal, PensionPlan, Product } from "../../engine/schemas.ts";
 import type { PerformanceView } from "../../engine/trackingViews.ts";
 import { useLoad } from "../api.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { formatAmount, formatPercent, formatQuantity, formatUnitPrice } from "../money.ts";
-import { GOALS_LIST_ROUTE, goalDetailHref } from "../nav.ts";
+import {
+  GOALS_HISTORY_ROUTE,
+  GOALS_LIST_ROUTE,
+  goalDetailHref,
+  PENSION_ROUTE,
+  PERFORMANCE_ROUTE,
+  PRICES_ROUTE,
+  TRANSACTIONS_ROUTE,
+} from "../nav.ts";
 import { Card, PriorityTag, ProductTag, Resource } from "../setup/ui.tsx";
-import { historyMonths, scopeQuery, xirrTile } from "../tracking/model.ts";
+import { historyMonths, scopeKey, scopeQuery, xirrTile } from "../tracking/model.ts";
 import { FanChart } from "./FanChart.tsx";
 import { GoalTracking } from "./GoalTracking.tsx";
 import { Kpi } from "./Kpi.tsx";
@@ -280,6 +288,12 @@ function GoalNav({ goalId }: { goalId: string }) {
   return (
     <div className="goal-nav">
       <a href={`#/${GOALS_LIST_ROUTE}`}>Back to the Goals list</a>
+      <a
+        href={`#/${PERFORMANCE_ROUTE}?scope=${encodeURIComponent(scopeKey({ kind: "bucket", goalId }))}`}
+      >
+        Performance
+      </a>
+      <a href={`#/${GOALS_HISTORY_ROUTE}?goal=${encodeURIComponent(goalId)}`}>Goal history</a>
       {goals && goals.length > 1 ? (
         <select
           aria-label="Switch goal"
@@ -296,6 +310,81 @@ function GoalNav({ goalId }: { goalId: string }) {
         </select>
       ) : null}
     </div>
+  );
+}
+
+function FutureAllocation({ goalId }: { goalId: string }) {
+  const allocation = useLoad<AllocationRow[]>("/api/allocation");
+  const products = useLoad<Product[]>("/api/products");
+  const pensionPlan = useLoad<PensionPlan | null>("/api/pension-plan");
+  return (
+    <Card
+      title="Allocation for future contributions"
+      note="Target mix for new contributions to this goal. Weights do not move investments already held."
+    >
+      <Resource loaded={allocation}>
+        {(allRows) => (
+          <Resource loaded={products}>
+            {(productList) => {
+              const rows = allRows.filter((row) => row.goalId === goalId);
+              const total = rows.reduce((sum, row) => sum + row.weight, 0);
+              const isPension = pensionPlan.data?.goalId === goalId;
+              const productOf = (id: string) => productList.find((p) => p.id === id);
+              return (
+                <>
+                  {rows.length === 0 ? (
+                    <p className="note">No allocation weights set for future contributions.</p>
+                  ) : (
+                    <div className="table-scroll">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>Product</th>
+                            <th className="num">Weight</th>
+                            <th className="num">Share</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row) => {
+                            const product = productOf(row.productId);
+                            const name = product?.name ?? row.productId;
+                            return (
+                              <tr key={row.productId}>
+                                <td>
+                                  <a href={`#/setup/products?name=${encodeURIComponent(name)}`}>
+                                    {name}
+                                  </a>{" "}
+                                  {product ? <ProductTag regime={product.regime} /> : null}
+                                </td>
+                                <td className="num">{row.weight}</td>
+                                <td className="num">
+                                  {total > 0 ? formatPercent(row.weight / total) : MISSING}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <p className="sub">
+                    {isPension ? (
+                      <>
+                        Managed in <a href={`#/${PENSION_ROUTE}`}>Pension</a>.
+                      </>
+                    ) : (
+                      <>
+                        Edit in <a href="#/setup/allocation">Setup → Allocation</a>.
+                      </>
+                    )}
+                  </p>
+                </>
+              );
+            }}
+          </Resource>
+        )}
+      </Resource>
+    </Card>
   );
 }
 
@@ -356,7 +445,7 @@ function Detail({ goal }: { goal: GoalDetailView }) {
 
       <Analysis goal={goal} />
 
-      <Card title="Holdings">
+      <Card title="Holdings" note="Investments currently held in this goal.">
         {goal.holdings.length === 0 ? (
           <p className="note">This goal holds nothing yet.</p>
         ) : (
@@ -379,7 +468,10 @@ function Detail({ goal }: { goal: GoalDetailView }) {
                 {goal.holdings.map((row) => (
                   <tr key={row.productId}>
                     <td>
-                      {row.name} <ProductTag regime={row.regime} />
+                      <a href={`#/setup/products?name=${encodeURIComponent(row.name)}`}>
+                        {row.name}
+                      </a>{" "}
+                      <ProductTag regime={row.regime} />
                     </td>
                     <td className="num">{formatQuantity(row.units)}</td>
                     <td className="num">
@@ -406,9 +498,13 @@ function Detail({ goal }: { goal: GoalDetailView }) {
         <p className="sub">
           Price and <TermPopover term="pmc">PMC</TermPopover> are for one unit: a government bond is
           quoted per 100. Each row's tax is for that holding alone; the total uses the goal's loss
-          credits and <TermPopover term="zainetto">zainetto</TermPopover> once.
+          credits and <TermPopover term="zainetto">zainetto</TermPopover> once. See{" "}
+          <a href={`#/${PRICES_ROUTE}`}>Product positions</a> or{" "}
+          <a href={`#/${TRANSACTIONS_ROUTE}?action=buy`}>Record a buy</a>.
         </p>
       </Card>
+
+      <FutureAllocation goalId={goal.id} />
 
       <Exhibit goal={goal} />
       <GoalTracking goal={goal} />

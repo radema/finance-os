@@ -102,6 +102,13 @@ export function scopeOfKey(key: string): PerformanceScope {
   return { kind: key === "allExceptPension" ? "allExceptPension" : "all" };
 }
 
+/** Normalizes a raw `scope` hash param to a valid scope key (`all`, `allExceptPension`, or `bucket:<id>`). */
+export function normalizeScopeKey(raw: string | null | undefined): string {
+  if (!raw) return "all";
+  if (raw.startsWith("bucket:") && raw.length > "bucket:".length) return raw;
+  return raw === "allExceptPension" ? "allExceptPension" : "all";
+}
+
 /** The query string of `GET /api/performance` for a scope. */
 export const scopeQuery = (scope: PerformanceScope): string =>
   new URLSearchParams(
