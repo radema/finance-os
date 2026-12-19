@@ -63,9 +63,7 @@ export function GoalsListScreen() {
                     <SampleCard onLoaded={list.reload} />
                   ) : (
                     <Card title="Goals">
-                      <p className="note">
-                        There are no goals yet.
-                      </p>
+                      <p className="note">There are no goals yet.</p>
                     </Card>
                   )
                 ) : (
@@ -100,7 +98,7 @@ export function GoalsList({
             <div className="goals-list-heading">
               <GoalChip id={goal.id} name={goal.name} slot={goal.slot} />
               <span>
-                <TermPopover term="need">Priority</TermPopover>: {" "}
+                <TermPopover term="need">Priority</TermPopover>:{" "}
                 <PriorityTag priority={goal.priority} />
               </span>
             </div>

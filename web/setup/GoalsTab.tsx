@@ -201,7 +201,10 @@ function PlanHistory({
 export function GoalsTab({
   createOnly = false,
   onDone,
-}: { createOnly?: boolean; onDone?: () => void } = {}) {
+}: {
+  createOnly?: boolean;
+  onDone?: () => void;
+} = {}) {
   const goals = useLoad<Goal[]>("/api/goals?includeArchived=true");
   const valuation = useLoad<GoalListView>("/api/goal-list");
   const [form, setForm] = useState<Form>(emptyForm);
