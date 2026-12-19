@@ -206,6 +206,10 @@ export function GoalsTab({
   const valuation = useLoad<GoalListView>("/api/goal-list");
   const [form, setForm] = useState<Form>(emptyForm);
   const createdId = useRef<string>(undefined);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [createdBeforeError, setCreatedBeforeError] = useState(false);
+  const [planSaveFailed, setPlanSaveFailed] = useState(false);
   const [selected, setSelected] = useState<string>();
   const { errors, alert, reject, fail, clear } = useFormErrors<FormKey>(LABELS, API_KEYS);
   const editor = useRowEditor<Goal>({
@@ -222,13 +226,19 @@ export function GoalsTab({
   const reset = () => {
     setForm(emptyForm());
     createdId.current = undefined;
+    setCreatedBeforeError(false);
+    setPlanSaveFailed(false);
     editor.stop();
   };
   const save = async () => {
-    const rules = rulesOf(editing !== undefined);
-    const problems = checkFields(form, rules, LABELS);
-    if (Object.keys(problems).length > 0) return reject(problems);
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    let savingPlan = false;
     try {
+      const rules = rulesOf(editing !== undefined);
+      const problems = checkFields(form, rules, LABELS);
+      if (Object.keys(problems).length > 0) return reject(problems);
       const body = toInput(form);
       if (editing) {
         await api("PUT", "/api/goals", { body: { id: editing.id, ...body } });
@@ -242,6 +252,7 @@ export function GoalsTab({
           createdId.current = id;
         }
         if (form.monthly.trim() !== "") {
+          savingPlan = true;
           await api("PUT", "/api/goal-plan", {
             body: {
               goalId: id,
@@ -257,8 +268,18 @@ export function GoalsTab({
       goals.reload();
       if (createOnly) onDone?.();
     } catch (failure) {
+      if (createdId.current) setCreatedBeforeError(true);
+      setPlanSaveFailed(savingPlan);
       fail(failure);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
+  };
+  const cancel = () => {
+    if (savingRef.current) return;
+    if (createOnly) onDone?.();
+    else reset();
   };
   const remove = async (id: string) => {
     try {
@@ -376,16 +397,22 @@ export function GoalsTab({
             onChange={(v) => set("countsTowardFi", v)}
           />
           <div className="actions">
-            <button className="btn btn-primary" type="submit">
+            <button className="btn btn-primary" type="submit" disabled={saving}>
               {editing ? "Save goal" : "Add goal"}
             </button>
             {editing || copying || createOnly ? (
-              <button className="btn btn-quiet" type="button" onClick={createOnly ? onDone : reset}>
-                Cancel
+              <button className="btn btn-quiet" type="button" onClick={cancel} disabled={saving}>
+                {createdBeforeError ? "Exit" : "Cancel"}
               </button>
             ) : null}
           </div>
         </form>
+        {createdBeforeError ? (
+          <p className="note">
+            This goal already exists. {planSaveFailed ? "The plan could not be saved. " : ""}
+            Retry to save your changes, or exit and keep the goal.
+          </p>
+        ) : null}
         <Alert message={alert} />
       </Card>
 
