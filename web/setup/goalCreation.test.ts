@@ -97,9 +97,20 @@ describe("goal creation recovery", () => {
       "/api/goal-plan",
     ]);
     expect(savedPlans).toEqual([
-      { goalId: "goal", fromMonth: "2026-01", monthlyCents: 1000 },
-      { goalId: "goal", fromMonth: "2026-01", monthlyCents: 1000 },
+      { goalId: "goal", fromMonth: "2026-01", monthlyCents: 1000, attemptId: expect.any(String) },
+      savedPlans[0],
     ]);
     expect(goalCreation.get()?.status).toBe("complete");
+  });
+  it("preserves the goal and reports a plan conflict", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response({ id: "goal" }))
+        .mockResolvedValueOnce(response({ error: "A plan already exists" }, 409)),
+    );
+    await goalCreation.save(draft, input, 1000);
+    expect(goalCreation.get()).toMatchObject({ status: "planConflict", goalId: "goal" });
   });
 });

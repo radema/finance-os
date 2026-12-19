@@ -397,7 +397,12 @@ export function GoalsTab({
             <button
               className="btn btn-primary"
               type="submit"
-              disabled={saving || recovery?.status === "saving" || recovery?.status === "complete"}
+              disabled={
+                saving ||
+                recovery?.status === "saving" ||
+                recovery?.status === "complete" ||
+                recovery?.status === "planConflict"
+              }
             >
               {editing
                 ? "Save goal"
@@ -424,10 +429,12 @@ export function GoalsTab({
             {recovery.status === "saving"
               ? "Saving goal and plan…"
               : recovery.status === "complete"
-                ? "The goal and plan are saved. Exit to continue."
-                : recovery.goalId
-                  ? "The goal is saved, but the plan could not be confirmed. Retry sends the original plan again. Exit keeps the goal; the plan may already be saved. You can change it in plan history."
-                  : "The result is uncertain. Retry the original goal before starting another."}
+                ? "The goal and initial plan were saved. Later plan changes remain in place. Exit to continue."
+                : recovery.status === "planConflict"
+                  ? "The goal is saved. The original plan was not saved because this month already has a plan. Exit to keep the goal and review its plan history."
+                  : recovery.goalId
+                    ? "The goal is saved, but the plan could not be confirmed. Retry sends the original plan again. Exit keeps the goal; the plan may already be saved. You can change it in plan history."
+                    : "The result is uncertain. Retry the original goal before starting another."}
           </p>
         ) : null}
         <Alert message={recovery?.error ?? alert} />

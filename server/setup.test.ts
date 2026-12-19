@@ -260,6 +260,47 @@ describe("Setup API", () => {
       expect((await call("DELETE", `/api/products?id=${product.id}`)).status).toBe(200);
     });
 
+    it("replays the initial plan without overwriting later edits or restoring deletions", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const goal = await createGoal({ attemptId });
+      const initial = { goalId: goal.id, fromMonth: "2026-01", monthlyCents: 1000, attemptId };
+      expect((await call("PUT", "/api/goal-plan", initial)).status).toBe(200);
+      await call("PUT", "/api/goal-plan", { ...initial, attemptId: undefined, monthlyCents: 2000 });
+      expect(
+        (await call<{ monthlyCents: number }[]>("PUT", "/api/goal-plan", initial)).body[0]
+          .monthlyCents,
+      ).toBe(2000);
+      expect((await call("PUT", "/api/goal-plan", { ...initial, monthlyCents: 3000 })).status).toBe(
+        409,
+      );
+      await call("DELETE", `/api/goal-plan?goalId=${goal.id}&fromMonth=2026-01`);
+      expect((await call<unknown[]>("PUT", "/api/goal-plan", initial)).body).toEqual([]);
+      await call("DELETE", `/api/goals?id=${goal.id}`);
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      expect(
+        database
+          .prepare("SELECT value FROM meta WHERE key = ?")
+          .get(`goal-plan-create:${attemptId}`),
+      ).toBeUndefined();
+      database.close();
+      expect((await call("PUT", "/api/goal-plan", initial)).status).toBe(404);
+    });
+
+    it("rejects an initial plan when an intervening plan exists", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const goal = await createGoal({ attemptId });
+      const plan = { goalId: goal.id, fromMonth: "2026-01", monthlyCents: 2000 };
+      await call("PUT", "/api/goal-plan", plan);
+      expect(
+        (await call("PUT", "/api/goal-plan", { ...plan, monthlyCents: 1000, attemptId })).status,
+      ).toBe(409);
+      const [stored] = (await call<Goal[]>("GET", "/api/goals")).body;
+      expect(stored.plan).toEqual([{ fromMonth: "2026-01", monthlyCents: 2000 }]);
+      expect((await call("PUT", "/api/goal-plan", { ...plan, attemptId: "invalid" })).status).toBe(
+        400,
+      );
+    });
+
     it("keeps a plan version in force from its month only", async () => {
       const goal = await createGoal();
       const save = (fromMonth: string, monthlyCents: number) =>

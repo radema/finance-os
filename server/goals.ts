@@ -202,6 +202,11 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
         .where("key", "like", "goal-create:%")
         .where("value", "like", `${id}:%`)
         .execute();
+      await trx
+        .deleteFrom("meta")
+        .where("key", "like", "goal-plan-create:%")
+        .where("value", "like", `${id}:%`)
+        .execute();
       const settings = await loadDocument(trx, "settings", settingsSchema);
       if (settings.zainetto.goalId === id) {
         await saveDocument(trx, "settings", {
@@ -217,16 +222,59 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
   router.route(
     "PUT",
     "/api/goal-plan",
-    planVersionSchema.extend({ goalId: z.string().min(1) }),
-    async ({ goalId, fromMonth, monthlyCents }) => {
-      await findOr404(db, "goal", goalId, "goal");
-      await db
-        .insertInto("contributionPlan")
-        .values({ goalId, fromMonth, monthlyCents })
-        .onConflict((conflict) =>
-          conflict.columns(["goalId", "fromMonth"]).doUpdateSet({ monthlyCents }),
-        )
-        .execute();
+    planVersionSchema.extend({ goalId: z.string().min(1), attemptId: z.uuid().optional() }),
+    async ({ goalId, fromMonth, monthlyCents, attemptId }) => {
+      await db.transaction().execute(async (trx) => {
+        await findOr404(trx, "goal", goalId, "goal");
+        if (attemptId !== undefined) {
+          const creation = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", `goal-create:${attemptId}`)
+            .executeTakeFirst();
+          const [createdId, secret] = creation?.value.split(":") ?? [];
+          if (createdId !== goalId || !secret) {
+            throw new HttpError(409, "This creation attempt does not match the goal.");
+          }
+          const key = `goal-plan-create:${attemptId}`;
+          const fingerprint = createHmac("sha256", secret)
+            .update(JSON.stringify({ fromMonth, monthlyCents }))
+            .digest("hex");
+          const receipt = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", key)
+            .executeTakeFirst();
+          if (receipt) {
+            if (receipt.value !== `${goalId}:${fingerprint}`) {
+              throw new HttpError(409, "This initial plan attempt has different details.");
+            }
+            return;
+          }
+          const existing = await trx
+            .selectFrom("contributionPlan")
+            .select("goalId")
+            .where("goalId", "=", goalId)
+            .where("fromMonth", "=", fromMonth)
+            .executeTakeFirst();
+          if (existing)
+            throw new HttpError(
+              409,
+              "A plan already exists for this month. The original plan was not saved.",
+            );
+          await trx
+            .insertInto("meta")
+            .values({ key, value: `${goalId}:${fingerprint}` })
+            .execute();
+        }
+        await trx
+          .insertInto("contributionPlan")
+          .values({ goalId, fromMonth, monthlyCents })
+          .onConflict((conflict) =>
+            conflict.columns(["goalId", "fromMonth"]).doUpdateSet({ monthlyCents }),
+          )
+          .execute();
+      });
       return planOf(goalId);
     },
   );

@@ -19,7 +19,7 @@ type Attempt = {
   attemptId: string;
   plan?: { fromMonth: string; monthlyCents: number };
   goalId?: string;
-  status: "saving" | "uncertain" | "planFailed" | "complete";
+  status: "saving" | "uncertain" | "planFailed" | "planConflict" | "complete";
   error?: string;
 };
 
@@ -59,7 +59,7 @@ export const goalCreation = {
       }
       if (current.plan) {
         await api("PUT", "/api/goal-plan", {
-          body: { goalId, ...current.plan },
+          body: { goalId, ...current.plan, attemptId: current.attemptId },
         });
       }
       publish({ ...current, goalId, status: "complete" });
@@ -78,7 +78,11 @@ export const goalCreation = {
       publish({
         ...current,
         goalId,
-        status: goalId ? "planFailed" : "uncertain",
+        status: goalId
+          ? error instanceof ApiError && error.status === 409
+            ? "planConflict"
+            : "planFailed"
+          : "uncertain",
         error: messageOf(error),
       });
     }
