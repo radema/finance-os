@@ -136,6 +136,108 @@ describe("Setup API", () => {
       expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
     });
 
+    it("replays a committed creation after a lost response and concurrent retries", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      await fetch(`${url}/api/goals`, {
+        method: "POST",
+        body: JSON.stringify({ ...GOAL, attemptId }),
+      });
+      const retries = await Promise.all(
+        Array.from({ length: 4 }, () => call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })),
+      );
+      expect(retries.map((retry) => retry.status)).toEqual([200, 200, 200, 200]);
+      expect(retries.every((retry) => retry.body.id === retries[0]?.body.id)).toBe(true);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(1);
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Different", attemptId })).status,
+      ).toBe(409);
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId: "invalid" })).status).toBe(
+        400,
+      );
+    });
+
+    it("creates one goal when the first requests arrive together", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () => call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })),
+      );
+      expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200]);
+      expect(new Set(responses.map((response) => response.body.id)).size).toBe(1);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(1);
+    });
+
+    it("keeps attempts distinct and preserves legacy identical creations", async () => {
+      const first = await createGoal({ attemptId: "a0f4c679-68a7-42c6-bc13-34f0e2d59372" });
+      const second = await createGoal({ attemptId: "b0f4c679-68a7-42c6-bc13-34f0e2d59372" });
+      const legacy = await Promise.all([createGoal(), createGoal()]);
+      expect(new Set([first.id, second.id, ...legacy.map((goal) => goal.id)]).size).toBe(4);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(4);
+    });
+
+    it("retains only opaque references after deletion and returns gone after restart", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const original = await createGoal({ attemptId });
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      const receipt = () =>
+        database.prepare("SELECT value FROM meta WHERE key = ?").get(`goal-create:${attemptId}`)
+          ?.value;
+      expect(receipt()).toMatch(new RegExp(`^${original.id}:[0-9a-f]{64}:[0-9a-f]{64}$`));
+      expect(String(receipt())).not.toContain(GOAL.name);
+      await call("PUT", "/api/goals", { ...GOAL, id: original.id, name: "Edited" });
+      expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
+        original,
+      );
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Edited", attemptId })).status,
+      ).toBe(409);
+      expect((await call<Goal[]>("GET", "/api/goals")).body[0]?.name).toBe("Edited");
+      expect((await call("DELETE", `/api/goals?id=${original.id}`)).status).toBe(200);
+      expect(receipt()).toBe(original.id);
+      expect(database.prepare("SELECT count(*) AS n FROM goal").get()?.n).toBe(0);
+      database.close();
+      await stop?.();
+      const server = await startServer({ dataDir, port: 0 });
+      stop = server.close;
+      url = server.url;
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(410);
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Different", attemptId })).status,
+      ).toBe(410);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+    });
+
+    it("rolls back goal creation if storing the receipt fails", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      database.exec(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON meta WHEN NEW.key LIKE 'goal-create:%' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+      );
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(500);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+      database.exec("DROP TRIGGER fail_receipt");
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(200);
+      database.close();
+    });
+
+    it("rolls back the receipt when goal deletion fails", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const original = await createGoal({ attemptId });
+      const defaults = (await call<{ zainetto: object }>("GET", "/api/settings")).body;
+      await call("PUT", "/api/settings", {
+        ...defaults,
+        zainetto: { ...defaults.zainetto, goalId: original.id },
+      });
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      database.exec(
+        "CREATE TRIGGER fail_document_write BEFORE UPDATE ON document BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+      );
+      expect((await call("DELETE", `/api/goals?id=${original.id}`)).status).toBe(500);
+      expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
+        original,
+      );
+      database.close();
+    });
+
     it("rejects a probability outside 0-100% and a negative growth", async () => {
       expect((await call("POST", "/api/goals", { ...GOAL, minProb: 1.2 })).status).toBe(400);
       expect(
@@ -156,6 +258,47 @@ describe("Setup API", () => {
       expect((await call<AllocationRow[]>("GET", "/api/allocation")).body).toEqual([]);
       // With the weight gone the product can go too.
       expect((await call("DELETE", `/api/products?id=${product.id}`)).status).toBe(200);
+    });
+
+    it("replays the initial plan without overwriting later edits or restoring deletions", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const goal = await createGoal({ attemptId });
+      const initial = { goalId: goal.id, fromMonth: "2026-01", monthlyCents: 1000, attemptId };
+      expect((await call("PUT", "/api/goal-plan", initial)).status).toBe(200);
+      await call("PUT", "/api/goal-plan", { ...initial, attemptId: undefined, monthlyCents: 2000 });
+      expect(
+        (await call<{ monthlyCents: number }[]>("PUT", "/api/goal-plan", initial)).body[0]
+          .monthlyCents,
+      ).toBe(2000);
+      expect((await call("PUT", "/api/goal-plan", { ...initial, monthlyCents: 3000 })).status).toBe(
+        409,
+      );
+      await call("DELETE", `/api/goal-plan?goalId=${goal.id}&fromMonth=2026-01`);
+      expect((await call<unknown[]>("PUT", "/api/goal-plan", initial)).body).toEqual([]);
+      await call("DELETE", `/api/goals?id=${goal.id}`);
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      expect(
+        database
+          .prepare("SELECT value FROM meta WHERE key = ?")
+          .get(`goal-plan-create:${attemptId}`),
+      ).toBeUndefined();
+      database.close();
+      expect((await call("PUT", "/api/goal-plan", initial)).status).toBe(404);
+    });
+
+    it("rejects an initial plan when an intervening plan exists", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const goal = await createGoal({ attemptId });
+      const plan = { goalId: goal.id, fromMonth: "2026-01", monthlyCents: 2000 };
+      await call("PUT", "/api/goal-plan", plan);
+      expect(
+        (await call("PUT", "/api/goal-plan", { ...plan, monthlyCents: 1000, attemptId })).status,
+      ).toBe(409);
+      const [stored] = (await call<Goal[]>("GET", "/api/goals")).body;
+      expect(stored.plan).toEqual([{ fromMonth: "2026-01", monthlyCents: 2000 }]);
+      expect((await call("PUT", "/api/goal-plan", { ...plan, attemptId: "invalid" })).status).toBe(
+        400,
+      );
     });
 
     it("keeps a plan version in force from its month only", async () => {

@@ -10,6 +10,7 @@ import {
   DEFAULT_ROUTE,
   findPage,
   GLOSSARY_ROUTE,
+  GOALS_DEFINITIONS_ROUTE,
   GOALS_HISTORY_ROUTE,
   GOALS_LIST_ROUTE,
   goalIdOf,
@@ -30,6 +31,7 @@ import { FirstRunChecklist } from "./overview/FirstRunChecklist.tsx";
 import { OverviewScreen } from "./overview/OverviewScreen.tsx";
 import { PensionScreen } from "./pension/PensionScreen.tsx";
 import { PricesScreen } from "./prices/PricesScreen.tsx";
+import { GoalsTab } from "./setup/GoalsTab.tsx";
 import { SetupScreen } from "./setup/SetupScreen.tsx";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "./sidebarState.ts";
 import { GoalHistoryScreen } from "./tracking/GoalHistoryScreen.tsx";
@@ -148,6 +150,12 @@ export function AppShell({ route }: { route: string }) {
           <GoalsListScreen />
         ) : goalId !== undefined ? (
           <GoalDetailScreen goalId={goalId} />
+        ) : route === GOALS_DEFINITIONS_ROUTE ? (
+          <>
+            <div className="tag">Goals</div>
+            <h1 className="title">Goal definitions</h1>
+            <GoalsTab />
+          </>
         ) : route === GOALS_HISTORY_ROUTE ? (
           <GoalHistoryScreen />
         ) : route === OPTIMIZER_ROUTE ? (

@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { GoalListView } from "../../engine/goalViews.ts";
 import type { PlanVsActualView } from "../../engine/trackingViews.ts";
 import { useLoad } from "../api.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { formatAmount, formatEuro, formatPercent } from "../money.ts";
+import { GoalsTab } from "../setup/GoalsTab.tsx";
 import { SampleCard } from "../setup/SampleCard.tsx";
 import { Card, PriorityTag, Resource } from "../setup/ui.tsx";
 import { gapText, MISSING } from "../tracking/model.ts";
@@ -10,8 +12,9 @@ import { GoalChip } from "./GoalChip.tsx";
 import { pVsRequired } from "./outlook.ts";
 import { StatusChip } from "./StatusChip.tsx";
 
-/** Goals > List: one row per goal with its priority, status, P against the required probability, and value against target. */
+/** Goals > List: one entry per goal with its priority, status, P against the required probability, and value against target. */
 export function GoalsListScreen() {
+  const [creating, setCreating] = useState(false);
   const list = useLoad<GoalListView>("/api/goal-list");
   const plan = useLoad<PlanVsActualView>("/api/plan-vs-actual");
   /** A goal's cumulative gap against its plan, in cents; undefined while loading or before tracking starts. */
@@ -21,50 +24,65 @@ export function GoalsListScreen() {
   return (
     <>
       <div className="tag">Goals</div>
-      <Resource loaded={list}>
-        {({ asOf, goals, sampleAvailable }) => {
-          const value = goals.reduce((sum, goal) => sum + goal.value, 0);
-          const target = goals.reduce((sum, goal) => sum + goal.target, 0);
-          return (
-            <>
-              <h1 className="title">Goals</h1>
-              {goals.length > 0 ? (
-                <>
-                  <p className="unit">
-                    Value at the end of {asOf.slice(0, 7)}. Targets in{" "}
-                    <TermPopover term="real">today’s euros</TermPopover>.
-                  </p>
-                  <h2 className="exhibit-title">
-                    {`${goals.length} ${goals.length === 1 ? "goal holds" : "goals hold"} ${formatAmount(value)} against ${formatAmount(target)} of targets`}
-                  </h2>
-                </>
-              ) : null}
+      {creating ? (
+        <>
+          <h1 className="title">New goal</h1>
+          <GoalsTab
+            createOnly
+            onDone={() => {
+              setCreating(false);
+              list.reload();
+              plan.reload();
+            }}
+          />
+        </>
+      ) : (
+        <Resource loaded={list}>
+          {({ asOf, goals, sampleAvailable }) => {
+            const value = goals.reduce((sum, goal) => sum + goal.value, 0);
+            const target = goals.reduce((sum, goal) => sum + goal.target, 0);
+            return (
+              <>
+                <h1 className="title">Goals</h1>
+                <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}>
+                  New goal
+                </button>
+                {goals.length > 0 ? (
+                  <>
+                    <p className="unit">
+                      Value at the end of {asOf.slice(0, 7)}. Targets in{" "}
+                      <TermPopover term="real">today’s euros</TermPopover>.
+                    </p>
+                    <h2 className="exhibit-title">
+                      {`${goals.length} ${goals.length === 1 ? "goal holds" : "goals hold"} ${formatAmount(value)} against ${formatAmount(target)} of targets`}
+                    </h2>
+                  </>
+                ) : null}
 
-              {goals.length === 0 ? (
-                sampleAvailable ? (
-                  <SampleCard onLoaded={list.reload} />
+                {goals.length === 0 ? (
+                  sampleAvailable ? (
+                    <SampleCard onLoaded={list.reload} />
+                  ) : (
+                    <Card title="Goals">
+                      <p className="note">There are no goals yet.</p>
+                    </Card>
+                  )
                 ) : (
                   <Card title="Goals">
-                    <p className="note">
-                      There are no goals. Add one in <a href="#/setup/goals">Setup</a>.
-                    </p>
+                    <GoalsList goals={goals} gapOf={gapOf} />
                   </Card>
-                )
-              ) : (
-                <Card title="Goals">
-                  <GoalsTable goals={goals} gapOf={gapOf} />
-                </Card>
-              )}
-            </>
-          );
-        }}
-      </Resource>
+                )}
+              </>
+            );
+          }}
+        </Resource>
+      )}
     </>
   );
 }
 
-/** The Goals table. Narrow cards drop columns by priority (goals.css), so a row stays on one line without a scroll. */
-export function GoalsTable({
+/** Each goal retains its detail link and labelled progress indicators at every width. */
+export function GoalsList({
   goals,
   gapOf,
 }: {
@@ -72,49 +90,49 @@ export function GoalsTable({
   gapOf: (goalId: string) => number | undefined;
 }) {
   return (
-    <div className="table-scroll goals-table">
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Goal</th>
-            <th className="col-opt-1">
-              <TermPopover term="need">Priority</TermPopover>
-            </th>
-            <th>Status</th>
-            <th>
-              <TermPopover term="prob">P</TermPopover> vs{" "}
-              <TermPopover term="required">required</TermPopover>
-            </th>
-            <th className="num">Value</th>
-            <th className="num col-opt-1">Target</th>
-            <th>Value vs target</th>
-            <th className="num col-opt-2">Plan gap</th>
-          </tr>
-        </thead>
-        <tbody>
-          {goals.map((goal) => {
-            const share = goal.target > 0 ? goal.value / goal.target : undefined;
-            const gap = gapOf(goal.id);
-            return (
-              <tr key={goal.id}>
-                <td>
-                  <GoalChip id={goal.id} name={goal.name} slot={goal.slot} />
-                </td>
-                <td className="col-opt-1">
-                  <PriorityTag priority={goal.priority} />
-                </td>
-                <td>{goal.outlook ? <StatusChip status={goal.outlook.status} /> : "–"}</td>
-                <td>
+    <ul className="goals-list">
+      {goals.map((goal) => {
+        const share = goal.target > 0 ? goal.value / goal.target : undefined;
+        const gap = gapOf(goal.id);
+        return (
+          <li key={goal.id} className="goals-list-entry">
+            <div className="goals-list-heading">
+              <GoalChip id={goal.id} name={goal.name} slot={goal.slot} />
+              <span>
+                <TermPopover term="need">Priority</TermPopover>:{" "}
+                <PriorityTag priority={goal.priority} />
+              </span>
+            </div>
+            <dl className="goals-list-details">
+              <div>
+                <dt>Status</dt>
+                <dd>{goal.outlook ? <StatusChip status={goal.outlook.status} /> : "–"}</dd>
+              </div>
+              <div>
+                <dt>
+                  <TermPopover term="prob">P</TermPopover> vs{" "}
+                  <TermPopover term="required">required</TermPopover>
+                </dt>
+                <dd>
                   {goal.outlook ? pVsRequired(goal.outlook.pSuccess, goal.outlook.requiredP) : "–"}
-                </td>
-                <td className="num">
+                </dd>
+              </div>
+              <div>
+                <dt>Value</dt>
+                <dd>
                   {formatAmount(goal.value)}
                   {goal.missingPrices ? (
                     <span className="sub-line"> A price is missing.</span>
                   ) : null}
-                </td>
-                <td className="num col-opt-1">{formatAmount(goal.target)}</td>
-                <td>
+                </dd>
+              </div>
+              <div>
+                <dt>Target</dt>
+                <dd>{formatAmount(goal.target)}</dd>
+              </div>
+              <div>
+                <dt>Value vs target</dt>
+                <dd>
                   {share === undefined ? (
                     "–"
                   ) : (
@@ -131,8 +149,11 @@ export function GoalsTable({
                       {formatPercent(share)}
                     </span>
                   )}
-                </td>
-                <td className="num col-opt-2">
+                </dd>
+              </div>
+              <div>
+                <dt>Plan gap</dt>
+                <dd>
                   {gap === undefined ? (
                     MISSING
                   ) : (
@@ -141,12 +162,12 @@ export function GoalsTable({
                       <span className="sub-line"> {gapText(gap)}</span>
                     </>
                   )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                </dd>
+              </div>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

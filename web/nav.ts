@@ -20,6 +20,7 @@ export const NAV: readonly NavSection[] = [
   section("goals", "Goals", [
     ["list", "List"],
     ["history", "History"],
+    ["definitions", "Definitions"],
   ]),
   section("independence", "Independence"),
   section("analysis", "Analysis", [
@@ -44,14 +45,10 @@ export const NAV: readonly NavSection[] = [
 
 export const DEFAULT_ROUTE = "overview";
 
-/**
- * The Setup tabs. Goal definitions is a tab only: the sidebar's Goals section is for the Goals
- * screens, so the Setup items of the sidebar keep the spec's list.
- */
+/** The Setup tabs. */
 export const SETUP_TABS: readonly NavItem[] = [
   { key: "setup/products", label: "Products" },
   { key: "setup/allocation", label: "Allocation" },
-  { key: "setup/goals", label: "Goal definitions" },
   { key: "setup/cash-flow", label: "Cash flow" },
   { key: "setup/assumptions", label: "Assumptions" },
   { key: "setup/glossary", label: "Glossary" },
@@ -62,6 +59,7 @@ export const TRANSACTIONS_ROUTE = "operations/transactions";
 export const CURRENT_PORTFOLIO_ROUTE = "operations/import";
 export const PRICES_ROUTE = "operations/prices";
 export const GOALS_LIST_ROUTE = "goals/list";
+export const GOALS_DEFINITIONS_ROUTE = "goals/definitions";
 export const GOALS_DETAIL_ROUTE = "goals/detail";
 export const GOALS_HISTORY_ROUTE = "goals/history";
 export const OPTIMIZER_ROUTE = "analysis/optimizer";
@@ -82,6 +80,7 @@ export function goalIdOf(route: string): string | undefined {
 /** Old routes and the route they land on: `goals/detail` had a sidebar item and no goal to show. */
 const REDIRECTS: Readonly<Record<string, string>> = {
   goals: GOALS_LIST_ROUTE,
+  "setup/goals": GOALS_DEFINITIONS_ROUTE,
   [GOALS_DETAIL_ROUTE]: GOALS_LIST_ROUTE,
 };
 
@@ -106,6 +105,7 @@ export const isBuilt = (key: string): boolean =>
   key === CURRENT_PORTFOLIO_ROUTE ||
   key === PRICES_ROUTE ||
   key === GOALS_LIST_ROUTE ||
+  key === GOALS_DEFINITIONS_ROUTE ||
   key === GOALS_HISTORY_ROUTE ||
   key === OPTIMIZER_ROUTE ||
   key === PERFORMANCE_ROUTE ||

@@ -29,7 +29,7 @@ describe("NAV", () => {
   it("lists the items of each section", () => {
     const labels = (section: string) =>
       NAV.find((s) => s.label === section)?.items.map((item) => item.label);
-    expect(labels("Goals")).toEqual(["List", "History"]);
+    expect(labels("Goals")).toEqual(["List", "History", "Definitions"]);
     expect(labels("Analysis")).toEqual(["Optimizer", "Performance", "Plan vs actual"]);
     expect(labels("Operations")).toEqual(["Transactions", "Import", "Prices"]);
     expect(labels("Setup")).toEqual([
@@ -78,16 +78,18 @@ describe("AppShell", () => {
   });
 
   it("shows the Setup tabs on a built Setup page, and no placeholder", () => {
-    const html = render("setup/goals");
+    const html = render("setup/products");
     expect(html).not.toContain("This page is not built yet");
     for (const tab of SETUP_TABS) expect(html).toContain(`href="#/${tab.key}"`);
-    expect(html).toContain("Add goal");
   });
 
-  it("names the Goals tab of Setup as goal definitions", () => {
-    const html = render("setup/goals");
-    expect(html).toMatch(/aria-current="page"[^>]*>Goal definitions/);
-    expect(html).not.toMatch(/class="tab"[^>]*>Goals</);
+  it("shows goal definitions under Goals and marks the sidebar item", () => {
+    const html = render("goals/definitions");
+    expect(html).toMatch(/aria-current="page"[^>]*>Definitions/);
+    expect(html).toContain(">Goal definitions</h1>");
+    expect(html).toContain("Add goal");
+    expect(html).not.toContain("This page is not built yet");
+    expect(isBuilt("goals/definitions")).toBe(true);
   });
 
   it("drops the soon tag on every Setup item", () => {
@@ -145,9 +147,10 @@ describe("Goals screens", () => {
     expect(resolveRoute("goals")).toBe("goals/list");
   });
 
-  it("keeps every other route as it is, and a goal's page too", () => {
+  it("redirects the old Setup route and keeps other routes", () => {
     expect(resolveRoute("goals/detail/g-car")).toBe("goals/detail/g-car");
-    expect(resolveRoute("setup/goals")).toBe("setup/goals");
+    expect(resolveRoute("setup/goals")).toBe("goals/definitions");
+    expect(resolveRoute("setup/goals/")).toBe("goals/definitions");
     expect(resolveRoute("overview")).toBe("overview");
   });
 
@@ -158,16 +161,14 @@ describe("Goals screens", () => {
 });
 
 describe("SETUP_TABS", () => {
-  it("lists the six Setup tabs, and the sidebar items keep the spec list", () => {
+  it("lists the five Setup tabs", () => {
     expect(SETUP_TABS.map((tab) => tab.label)).toEqual([
       "Products",
       "Allocation",
-      "Goal definitions",
       "Cash flow",
       "Assumptions",
       "Glossary",
     ]);
-    expect(isBuilt("setup/goals")).toBe(true);
     expect(isBuilt("setup/cash-flow")).toBe(true);
     expect(isBuilt("setup/glossary")).toBe(true);
     expect(isBuilt("operations/transactions")).toBe(true);

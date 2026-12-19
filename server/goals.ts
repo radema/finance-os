@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Kysely, Selectable } from "kysely";
 import { z } from "zod";
 import { holdingsAt } from "../engine/holdings.ts";
@@ -102,14 +102,62 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
       }),
   );
 
-  router.route("POST", "/api/goals", goalInputSchema, async (input) => {
-    const id = randomUUID();
-    await db
-      .insertInto("goal")
-      .values({ id, ...toColumns(input) })
-      .execute();
-    return { id, ...input, plan: [] } satisfies Goal;
-  });
+  router.route(
+    "POST",
+    "/api/goals",
+    goalInputSchema.extend({ attemptId: z.uuid().optional() }),
+    async ({ attemptId, ...input }) => {
+      const create = async (trx: Kysely<DB>) => {
+        const key = attemptId === undefined ? undefined : `goal-create:${attemptId}`;
+        if (key !== undefined) {
+          const receipt = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", key)
+            .executeTakeFirst();
+          if (receipt) {
+            const [id, secret, fingerprint] = receipt.value.split(":");
+            if (!id || !secret || !fingerprint) {
+              throw new HttpError(410, "The goal from this creation attempt was deleted.");
+            }
+            const existing = await trx
+              .selectFrom("goal")
+              .select("id")
+              .where("id", "=", id)
+              .executeTakeFirst();
+            if (!existing) {
+              throw new HttpError(410, "The goal from this creation attempt was deleted.");
+            }
+            if (
+              createHmac("sha256", secret).update(JSON.stringify(input)).digest("hex") !==
+              fingerprint
+            ) {
+              throw new HttpError(409, "This goal creation attempt has different details.");
+            }
+            return { id, ...input, plan: [] } satisfies Goal;
+          }
+        }
+        const id = randomUUID();
+        const goal = { id, ...input, plan: [] } satisfies Goal;
+        await trx
+          .insertInto("goal")
+          .values({ id, ...toColumns(input) })
+          .execute();
+        if (key !== undefined) {
+          const secret = randomBytes(32).toString("hex");
+          const fingerprint = createHmac("sha256", secret)
+            .update(JSON.stringify(input))
+            .digest("hex");
+          await trx
+            .insertInto("meta")
+            .values({ key, value: `${id}:${secret}:${fingerprint}` })
+            .execute();
+        }
+        return goal;
+      };
+      return db.transaction().execute(create);
+    },
+  );
 
   router.route(
     "PUT",
@@ -148,6 +196,17 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
         .where("id", "=", id)
         .executeTakeFirstOrThrow();
       if (numDeletedRows === 0n) throw new HttpError(404, "goal not found");
+      await trx
+        .updateTable("meta")
+        .set({ value: id })
+        .where("key", "like", "goal-create:%")
+        .where("value", "like", `${id}:%`)
+        .execute();
+      await trx
+        .deleteFrom("meta")
+        .where("key", "like", "goal-plan-create:%")
+        .where("value", "like", `${id}:%`)
+        .execute();
       const settings = await loadDocument(trx, "settings", settingsSchema);
       if (settings.zainetto.goalId === id) {
         await saveDocument(trx, "settings", {
@@ -163,16 +222,59 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
   router.route(
     "PUT",
     "/api/goal-plan",
-    planVersionSchema.extend({ goalId: z.string().min(1) }),
-    async ({ goalId, fromMonth, monthlyCents }) => {
-      await findOr404(db, "goal", goalId, "goal");
-      await db
-        .insertInto("contributionPlan")
-        .values({ goalId, fromMonth, monthlyCents })
-        .onConflict((conflict) =>
-          conflict.columns(["goalId", "fromMonth"]).doUpdateSet({ monthlyCents }),
-        )
-        .execute();
+    planVersionSchema.extend({ goalId: z.string().min(1), attemptId: z.uuid().optional() }),
+    async ({ goalId, fromMonth, monthlyCents, attemptId }) => {
+      await db.transaction().execute(async (trx) => {
+        await findOr404(trx, "goal", goalId, "goal");
+        if (attemptId !== undefined) {
+          const creation = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", `goal-create:${attemptId}`)
+            .executeTakeFirst();
+          const [createdId, secret] = creation?.value.split(":") ?? [];
+          if (createdId !== goalId || !secret) {
+            throw new HttpError(409, "This creation attempt does not match the goal.");
+          }
+          const key = `goal-plan-create:${attemptId}`;
+          const fingerprint = createHmac("sha256", secret)
+            .update(JSON.stringify({ fromMonth, monthlyCents }))
+            .digest("hex");
+          const receipt = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", key)
+            .executeTakeFirst();
+          if (receipt) {
+            if (receipt.value !== `${goalId}:${fingerprint}`) {
+              throw new HttpError(409, "This initial plan attempt has different details.");
+            }
+            return;
+          }
+          const existing = await trx
+            .selectFrom("contributionPlan")
+            .select("goalId")
+            .where("goalId", "=", goalId)
+            .where("fromMonth", "=", fromMonth)
+            .executeTakeFirst();
+          if (existing)
+            throw new HttpError(
+              409,
+              "A plan already exists for this month. The original plan was not saved.",
+            );
+          await trx
+            .insertInto("meta")
+            .values({ key, value: `${goalId}:${fingerprint}` })
+            .execute();
+        }
+        await trx
+          .insertInto("contributionPlan")
+          .values({ goalId, fromMonth, monthlyCents })
+          .onConflict((conflict) =>
+            conflict.columns(["goalId", "fromMonth"]).doUpdateSet({ monthlyCents }),
+          )
+          .execute();
+      });
       return planOf(goalId);
     },
   );
