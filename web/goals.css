@@ -43,33 +43,58 @@
   height: 100%;
 }
 
-/* The Goals table: one line per row, no column behind a scroll. The card's width, not the window's,
-   decides which columns stay. Goal, Status, P vs required, Value and Value vs target always stay;
-   col-opt-1 (Priority, Target) goes first, then col-opt-2 (Plan gap), then the meter bar. */
-.goals-table {
-  container-type: inline-size;
+/* Each goal keeps its labelled values visible as the available width changes. */
+.goals-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.goals-table th,
-.goals-table td {
-  white-space: nowrap;
+.goals-list-entry {
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--grid);
+  min-width: 0;
 }
-@container (max-width: 1039px) {
-  .goals-table .col-opt-1 {
-    display: none;
-  }
+.goals-list-entry:last-child {
+  border-bottom: 0;
 }
-@container (max-width: 819px) {
-  .goals-table .col-opt-2 {
-    display: none;
-  }
-  .goals-table .meter {
-    width: 64px;
-  }
+.goals-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  overflow-wrap: anywhere;
 }
-@container (max-width: 659px) {
-  .goals-table .meter {
-    display: none;
-  }
+.goals-list-heading .chip {
+  min-width: 0;
+}
+.goals-list-heading .chip-dot {
+  flex: none;
+}
+.goals-list-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--s3);
+  margin: var(--s3) 0 0;
+  font-size: var(--t-sub);
+  line-height: var(--lh-sub);
+  font-variant-numeric: tabular-nums;
+}
+.goals-list-details > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.goals-list-details dt {
+  color: var(--ink2);
+}
+.goals-list-details dd {
+  margin: var(--s1) 0 0;
+}
+.goals-list-details .meter-cell {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.goals-list-details .meter {
+  max-width: 100%;
 }
 
 .kpis {
