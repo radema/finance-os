@@ -175,6 +175,28 @@ a.nav-head:hover,
   left: 0;
   transform: none;
 }
+/* On narrow screens the open navigation sits above the full-width page. */
+@media (max-width: 767px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: static;
+    height: auto;
+    overflow-y: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--ink);
+  }
+  .sidebar-edge {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  .shell[data-sidebar-collapsed="true"] .sidebar-edge {
+    left: 0;
+    right: auto;
+  }
+}
 .sidebar-toggle {
   display: inline-flex;
   align-items: center;
