@@ -32,6 +32,7 @@ export function GoalsListScreen() {
             onDone={() => {
               setCreating(false);
               list.reload();
+              plan.reload();
             }}
           />
         </>

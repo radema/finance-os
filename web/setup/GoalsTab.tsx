@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { GoalListView } from "../../engine/goalViews.ts";
 import type { Goal, GoalInput } from "../../engine/schemas.ts";
 import { PRIORITIES } from "../../engine/schemas.ts";
@@ -11,6 +11,7 @@ import { GoalChip } from "../goals/GoalChip.tsx";
 import { currentMonth, formatEuro, formatPercent } from "../money.ts";
 import { RowActions, useRowEditor } from "../rowEditor.tsx";
 import { useFormErrors } from "../useFormErrors.ts";
+import { type GoalDraft, goalCreation } from "./goalCreation.ts";
 import { fromMonthInForce, monthlyInForce, valuationMonth } from "./goalPlan.ts";
 import {
   Alert,
@@ -25,17 +26,7 @@ import {
   TextField,
 } from "./ui.tsx";
 
-interface Form {
-  name: string;
-  priority: string;
-  target: string;
-  targetYear: string;
-  contributionGrowth: string;
-  minProb: string;
-  countsTowardFi: boolean;
-  monthly: string;
-  fromMonth: string;
-}
+type Form = GoalDraft;
 
 const emptyForm = (): Form => ({
   name: "",
@@ -207,12 +198,18 @@ export function GoalsTab({
 } = {}) {
   const goals = useLoad<Goal[]>("/api/goals?includeArchived=true");
   const valuation = useLoad<GoalListView>("/api/goal-list");
-  const [form, setForm] = useState<Form>(emptyForm);
-  const createdId = useRef<string>(undefined);
+  const recovery = useSyncExternalStore(goalCreation.subscribe, goalCreation.get, () => undefined);
+  const [form, setForm] = useState<Form>(() => recovery?.draft ?? emptyForm());
   const savingRef = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [saving, setSaving] = useState(false);
-  const [createdBeforeError, setCreatedBeforeError] = useState(false);
-  const [planSaveFailed, setPlanSaveFailed] = useState(false);
+
   const [selected, setSelected] = useState<string>();
   const { errors, alert, reject, fail, clear } = useFormErrors<FormKey>(LABELS, API_KEYS);
   const editor = useRowEditor<Goal>({
@@ -228,51 +225,45 @@ export function GoalsTab({
 
   const reset = () => {
     setForm(emptyForm());
-    createdId.current = undefined;
-    setCreatedBeforeError(false);
-    setPlanSaveFailed(false);
     editor.stop();
   };
+  useEffect(() => {
+    if (recovery?.goalId && recovery.status !== "uncertain") {
+      goals.reload();
+      valuation.reload();
+    }
+  }, [recovery?.goalId, recovery?.status, goals.reload, valuation.reload]);
+
   const save = async () => {
-    if (savingRef.current) return;
+    if (savingRef.current || recovery?.status === "saving") return;
     savingRef.current = true;
     setSaving(true);
-    let savingPlan = false;
     try {
-      const rules = rulesOf(editing !== undefined);
-      const problems = checkFields(form, rules, LABELS);
+      const problems = checkFields(form, rulesOf(editing !== undefined), LABELS);
       if (Object.keys(problems).length > 0) return reject(problems);
-      const body = toInput(form);
       if (editing) {
-        await api("PUT", "/api/goals", { body: { id: editing.id, ...body } });
+        await api("PUT", "/api/goals", { body: { id: editing.id, ...toInput(form) } });
+        clear();
+        reset();
+        goals.reload();
       } else {
-        let id = createdId.current;
-        if (id) {
-          await api("PUT", "/api/goals", { body: { id, ...body } });
-        } else {
-          const created = await api<Goal>("POST", "/api/goals", { body });
-          id = created.id;
-          createdId.current = id;
+        await goalCreation.save(
+          form,
+          toInput(form),
+          form.monthly.trim() === "" ? undefined : eurosToCents(form.monthly),
+        );
+        const result = goalCreation.get();
+        if (result?.status === "complete" && mounted.current) {
+          setSelected(result.goalId);
+          goalCreation.clear();
+          clear();
+          reset();
+          goals.reload();
+          valuation.reload();
+          if (createOnly) onDone?.();
         }
-        if (form.monthly.trim() !== "") {
-          savingPlan = true;
-          await api("PUT", "/api/goal-plan", {
-            body: {
-              goalId: id,
-              fromMonth: form.fromMonth,
-              monthlyCents: eurosToCents(form.monthly),
-            },
-          });
-        }
-        setSelected(id);
       }
-      clear();
-      reset();
-      goals.reload();
-      if (createOnly) onDone?.();
     } catch (failure) {
-      if (createdId.current) setCreatedBeforeError(true);
-      setPlanSaveFailed(savingPlan);
       fail(failure);
     } finally {
       savingRef.current = false;
@@ -280,9 +271,10 @@ export function GoalsTab({
     }
   };
   const cancel = () => {
-    if (savingRef.current) return;
+    if (savingRef.current || recovery?.status === "saving") return;
+    if (recovery?.goalId) goalCreation.clear();
     if (createOnly) onDone?.();
-    else reset();
+    else if (!recovery || recovery.goalId) reset();
   };
   const remove = async (id: string) => {
     try {
@@ -327,56 +319,63 @@ export function GoalsTab({
             void save();
           }}
         >
-          <TextField
-            label="Name"
-            value={form.name}
-            onChange={(v) => set("name", v)}
-            error={errors.name}
-            required
-          />
-          <SelectField
-            label="Priority"
-            value={form.priority}
-            onChange={(v) => set("priority", v)}
-            options={PRIORITIES.map((value) => ({ value, label: value }))}
-          />
-          <NumberField
-            label={
-              <>
-                Target in <TermPopover term="real">today’s euros</TermPopover> (EUR)
-              </>
-            }
-            value={form.target}
-            onChange={(v) => set("target", v)}
-            error={errors.target}
-            required
-          />
-          <TextField
-            label="Target year"
-            value={form.targetYear}
-            onChange={(v) => set("targetYear", v)}
-            error={errors.targetYear}
-            hint="Due on 31 December of this year."
-            required
-          />
-          <NumberField
-            label="Yearly growth of the contribution (%)"
-            value={form.contributionGrowth}
-            onChange={(v) => set("contributionGrowth", v)}
-            error={errors.contributionGrowth}
-            required
-          />
-          <NumberField
-            label={
-              <>
-                <TermPopover term="required">Required probability</TermPopover> (%)
-              </>
-            }
-            value={form.minProb}
-            onChange={(v) => set("minProb", v)}
-            error={errors.minProb}
-            hint="Empty: use the default for the priority."
-          />
+          <fieldset disabled={!!recovery} style={{ display: "contents" }}>
+            <TextField
+              label="Name"
+              value={form.name}
+              onChange={(v) => set("name", v)}
+              error={errors.name}
+              required
+            />
+            <SelectField
+              label="Priority"
+              value={form.priority}
+              onChange={(v) => set("priority", v)}
+              options={PRIORITIES.map((value) => ({ value, label: value }))}
+            />
+            <NumberField
+              label={
+                <>
+                  Target in <TermPopover term="real">today’s euros</TermPopover> (EUR)
+                </>
+              }
+              value={form.target}
+              onChange={(v) => set("target", v)}
+              error={errors.target}
+              required
+            />
+            <TextField
+              label="Target year"
+              value={form.targetYear}
+              onChange={(v) => set("targetYear", v)}
+              error={errors.targetYear}
+              hint="Due on 31 December of this year."
+              required
+            />
+            <NumberField
+              label="Yearly growth of the contribution (%)"
+              value={form.contributionGrowth}
+              onChange={(v) => set("contributionGrowth", v)}
+              error={errors.contributionGrowth}
+              required
+            />
+            <NumberField
+              label={
+                <>
+                  <TermPopover term="required">Required probability</TermPopover> (%)
+                </>
+              }
+              value={form.minProb}
+              onChange={(v) => set("minProb", v)}
+              error={errors.minProb}
+              hint="Empty: use the default for the priority."
+            />
+            <CheckField
+              label="Counts towards financial independence"
+              checked={form.countsTowardFi}
+              onChange={(v) => set("countsTowardFi", v)}
+            />
+          </fieldset>
           {editing ? null : (
             <>
               <NumberField
@@ -394,29 +393,38 @@ export function GoalsTab({
               />
             </>
           )}
-          <CheckField
-            label="Counts towards financial independence"
-            checked={form.countsTowardFi}
-            onChange={(v) => set("countsTowardFi", v)}
-          />
           <div className="actions">
-            <button className="btn btn-primary" type="submit" disabled={saving}>
-              {editing ? "Save goal" : "Add goal"}
+            <button
+              className="btn btn-primary"
+              type="submit"
+              disabled={saving || recovery?.status === "saving" || recovery?.status === "complete"}
+            >
+              {editing ? "Save goal" : recovery ? "Retry" : "Add goal"}
             </button>
-            {editing || copying || createOnly ? (
-              <button className="btn btn-quiet" type="button" onClick={cancel} disabled={saving}>
-                {createdBeforeError ? "Exit" : "Cancel"}
+            {editing || copying || createOnly || recovery?.goalId ? (
+              <button
+                className="btn btn-quiet"
+                type="button"
+                onClick={cancel}
+                disabled={saving || recovery?.status === "saving"}
+              >
+                {recovery?.goalId ? "Exit and keep goal" : "Cancel"}
               </button>
             ) : null}
           </div>
         </form>
-        {createdBeforeError ? (
-          <p className="note">
-            This goal already exists. {planSaveFailed ? "The plan could not be saved. " : ""}
-            Retry to save your changes, or exit and keep the goal.
+        {recovery ? (
+          <p className="note" role="status">
+            {recovery.status === "saving"
+              ? "Saving goal and plan…"
+              : recovery.status === "complete"
+                ? "The goal and plan are saved. Exit to continue."
+                : recovery.goalId
+                  ? "This goal is saved. Retry the plan, or exit and keep the goal."
+                  : "The result is uncertain. Retry the original goal before starting another."}
           </p>
         ) : null}
-        <Alert message={alert} />
+        <Alert message={recovery?.error ?? alert} />
       </Card>
 
       {!createOnly ? (
@@ -463,6 +471,7 @@ export function GoalsTab({
                             <RowActions
                               row={g}
                               editor={editor}
+                              editable={!recovery}
                               noun="goal"
                               onDelete={() => void remove(g.id)}
                               before={
