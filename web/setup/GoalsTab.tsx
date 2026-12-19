@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { GoalListView } from "../../engine/goalViews.ts";
 import type { Goal, GoalInput } from "../../engine/schemas.ts";
 import { PRIORITIES } from "../../engine/schemas.ts";
@@ -198,10 +198,14 @@ function PlanHistory({
   );
 }
 
-export function GoalsTab() {
+export function GoalsTab({
+  createOnly = false,
+  onDone,
+}: { createOnly?: boolean; onDone?: () => void } = {}) {
   const goals = useLoad<Goal[]>("/api/goals?includeArchived=true");
   const valuation = useLoad<GoalListView>("/api/goal-list");
   const [form, setForm] = useState<Form>(emptyForm);
+  const createdId = useRef<string>(undefined);
   const [selected, setSelected] = useState<string>();
   const { errors, alert, reject, fail, clear } = useFormErrors<FormKey>(LABELS, API_KEYS);
   const editor = useRowEditor<Goal>({
@@ -217,6 +221,7 @@ export function GoalsTab() {
 
   const reset = () => {
     setForm(emptyForm());
+    createdId.current = undefined;
     editor.stop();
   };
   const save = async () => {
@@ -228,21 +233,29 @@ export function GoalsTab() {
       if (editing) {
         await api("PUT", "/api/goals", { body: { id: editing.id, ...body } });
       } else {
-        const created = await api<Goal>("POST", "/api/goals", { body });
+        let id = createdId.current;
+        if (id) {
+          await api("PUT", "/api/goals", { body: { id, ...body } });
+        } else {
+          const created = await api<Goal>("POST", "/api/goals", { body });
+          id = created.id;
+          createdId.current = id;
+        }
         if (form.monthly.trim() !== "") {
           await api("PUT", "/api/goal-plan", {
             body: {
-              goalId: created.id,
+              goalId: id,
               fromMonth: form.fromMonth,
               monthlyCents: eurosToCents(form.monthly),
             },
           });
         }
-        setSelected(created.id);
+        setSelected(id);
       }
       clear();
       reset();
       goals.reload();
+      if (createOnly) onDone?.();
     } catch (failure) {
       fail(failure);
     }
@@ -366,8 +379,8 @@ export function GoalsTab() {
             <button className="btn btn-primary" type="submit">
               {editing ? "Save goal" : "Add goal"}
             </button>
-            {editing || copying ? (
-              <button className="btn btn-quiet" type="button" onClick={reset}>
+            {editing || copying || createOnly ? (
+              <button className="btn btn-quiet" type="button" onClick={createOnly ? onDone : reset}>
                 Cancel
               </button>
             ) : null}
@@ -376,82 +389,84 @@ export function GoalsTab() {
         <Alert message={alert} />
       </Card>
 
-      <Card title="Goals">
-        <Resource loaded={goals}>
-          {(list) =>
-            list.length === 0 ? (
-              <p className="note">No goals yet. Add the first one above.</p>
-            ) : (
-              <div className="table-scroll table-scroll-sticky">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Priority</th>
-                      <th className="num">Target</th>
-                      <th className="num">Year</th>
-                      <th className="num">Monthly now</th>
-                      <th className="num">Growth</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((g) => {
-                      const slot = slotOf(g.id);
-                      return (
-                        <tr key={g.id}>
-                          <td>
-                            {slot === undefined ? (
-                              g.name
-                            ) : (
-                              <GoalChip id={g.id} name={g.name} slot={slot} />
-                            )}
-                          </td>
-                          <td>
-                            <PriorityTag priority={g.priority} />
-                          </td>
-                          <td className="num">{formatEuro(g.targetCents)}</td>
-                          <td className="num">{g.targetYear}</td>
-                          <td className="num">
-                            {month === undefined ? "" : formatEuro(monthlyInForce(g.plan, month))}
-                          </td>
-                          <td className="num">{formatPercent(g.contributionGrowth)}</td>
-                          <RowActions
-                            row={g}
-                            editor={editor}
-                            noun="goal"
-                            onDelete={() => void remove(g.id)}
-                            before={
-                              <>
-                                <button
-                                  className="btn btn-quiet"
-                                  type="button"
-                                  onClick={() => void archive(g)}
-                                >
-                                  {g.archived ? "Reopen" : "Archive"}
-                                </button>
-                                <button
-                                  className="btn btn-quiet"
-                                  type="button"
-                                  onClick={() => setSelected(g.id)}
-                                >
-                                  Plan
-                                </button>
-                              </>
-                            }
-                          />
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          }
-        </Resource>
-      </Card>
+      {!createOnly ? (
+        <Card title="Goals">
+          <Resource loaded={goals}>
+            {(list) =>
+              list.length === 0 ? (
+                <p className="note">No goals yet. Add the first one above.</p>
+              ) : (
+                <div className="table-scroll table-scroll-sticky">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Priority</th>
+                        <th className="num">Target</th>
+                        <th className="num">Year</th>
+                        <th className="num">Monthly now</th>
+                        <th className="num">Growth</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map((g) => {
+                        const slot = slotOf(g.id);
+                        return (
+                          <tr key={g.id}>
+                            <td>
+                              {slot === undefined ? (
+                                g.name
+                              ) : (
+                                <GoalChip id={g.id} name={g.name} slot={slot} />
+                              )}
+                            </td>
+                            <td>
+                              <PriorityTag priority={g.priority} />
+                            </td>
+                            <td className="num">{formatEuro(g.targetCents)}</td>
+                            <td className="num">{g.targetYear}</td>
+                            <td className="num">
+                              {month === undefined ? "" : formatEuro(monthlyInForce(g.plan, month))}
+                            </td>
+                            <td className="num">{formatPercent(g.contributionGrowth)}</td>
+                            <RowActions
+                              row={g}
+                              editor={editor}
+                              noun="goal"
+                              onDelete={() => void remove(g.id)}
+                              before={
+                                <>
+                                  <button
+                                    className="btn btn-quiet"
+                                    type="button"
+                                    onClick={() => void archive(g)}
+                                  >
+                                    {g.archived ? "Reopen" : "Archive"}
+                                  </button>
+                                  <button
+                                    className="btn btn-quiet"
+                                    type="button"
+                                    onClick={() => setSelected(g.id)}
+                                  >
+                                    Plan
+                                  </button>
+                                </>
+                              }
+                            />
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            }
+          </Resource>
+        </Card>
+      ) : null}
 
-      {goals.data?.find((g) => g.id === selected) ? (
+      {!createOnly && goals.data?.find((g) => g.id === selected) ? (
         <PlanHistory
           key={selected}
           month={month}

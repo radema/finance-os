@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { GoalListView } from "../../engine/goalViews.ts";
 import type { PlanVsActualView } from "../../engine/trackingViews.ts";
 import { useLoad } from "../api.ts";
 import { TermPopover } from "../glossary/TermPopover.tsx";
 import { formatAmount, formatEuro, formatPercent } from "../money.ts";
+import { GoalsTab } from "../setup/GoalsTab.tsx";
 import { SampleCard } from "../setup/SampleCard.tsx";
 import { Card, PriorityTag, Resource } from "../setup/ui.tsx";
 import { gapText, MISSING } from "../tracking/model.ts";
@@ -12,6 +14,7 @@ import { StatusChip } from "./StatusChip.tsx";
 
 /** Goals > List: one entry per goal with its priority, status, P against the required probability, and value against target. */
 export function GoalsListScreen() {
+  const [creating, setCreating] = useState(false);
   const list = useLoad<GoalListView>("/api/goal-list");
   const plan = useLoad<PlanVsActualView>("/api/plan-vs-actual");
   /** A goal's cumulative gap against its plan, in cents; undefined while loading or before tracking starts. */
@@ -21,44 +24,60 @@ export function GoalsListScreen() {
   return (
     <>
       <div className="tag">Goals</div>
-      <Resource loaded={list}>
-        {({ asOf, goals, sampleAvailable }) => {
-          const value = goals.reduce((sum, goal) => sum + goal.value, 0);
-          const target = goals.reduce((sum, goal) => sum + goal.target, 0);
-          return (
-            <>
-              <h1 className="title">Goals</h1>
-              {goals.length > 0 ? (
-                <>
-                  <p className="unit">
-                    Value at the end of {asOf.slice(0, 7)}. Targets in{" "}
-                    <TermPopover term="real">today’s euros</TermPopover>.
-                  </p>
-                  <h2 className="exhibit-title">
-                    {`${goals.length} ${goals.length === 1 ? "goal holds" : "goals hold"} ${formatAmount(value)} against ${formatAmount(target)} of targets`}
-                  </h2>
-                </>
-              ) : null}
+      {creating ? (
+        <>
+          <h1 className="title">New goal</h1>
+          <GoalsTab
+            createOnly
+            onDone={() => {
+              setCreating(false);
+              list.reload();
+            }}
+          />
+        </>
+      ) : (
+        <Resource loaded={list}>
+          {({ asOf, goals, sampleAvailable }) => {
+            const value = goals.reduce((sum, goal) => sum + goal.value, 0);
+            const target = goals.reduce((sum, goal) => sum + goal.target, 0);
+            return (
+              <>
+                <h1 className="title">Goals</h1>
+                <button className="btn btn-primary" type="button" onClick={() => setCreating(true)}>
+                  New goal
+                </button>
+                {goals.length > 0 ? (
+                  <>
+                    <p className="unit">
+                      Value at the end of {asOf.slice(0, 7)}. Targets in{" "}
+                      <TermPopover term="real">today’s euros</TermPopover>.
+                    </p>
+                    <h2 className="exhibit-title">
+                      {`${goals.length} ${goals.length === 1 ? "goal holds" : "goals hold"} ${formatAmount(value)} against ${formatAmount(target)} of targets`}
+                    </h2>
+                  </>
+                ) : null}
 
-              {goals.length === 0 ? (
-                sampleAvailable ? (
-                  <SampleCard onLoaded={list.reload} />
+                {goals.length === 0 ? (
+                  sampleAvailable ? (
+                    <SampleCard onLoaded={list.reload} />
+                  ) : (
+                    <Card title="Goals">
+                      <p className="note">
+                        There are no goals yet.
+                      </p>
+                    </Card>
+                  )
                 ) : (
                   <Card title="Goals">
-                    <p className="note">
-                      There are no goals. Add one in <a href="#/setup/goals">Setup</a>.
-                    </p>
+                    <GoalsList goals={goals} gapOf={gapOf} />
                   </Card>
-                )
-              ) : (
-                <Card title="Goals">
-                  <GoalsList goals={goals} gapOf={gapOf} />
-                </Card>
-              )}
-            </>
-          );
-        }}
-      </Resource>
+                )}
+              </>
+            );
+          }}
+        </Resource>
+      )}
     </>
   );
 }
