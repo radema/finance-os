@@ -377,7 +377,7 @@ export function GoalsTab({
             />
           </fieldset>
           {editing ? null : (
-            <>
+            <fieldset disabled={!!recovery} style={{ display: "contents" }}>
               <NumberField
                 label="Monthly amount (EUR)"
                 value={form.monthly}
@@ -391,7 +391,7 @@ export function GoalsTab({
                 onChange={(v) => set("fromMonth", v)}
                 error={errors.fromMonth}
               />
-            </>
+            </fieldset>
           )}
           <div className="actions">
             <button
@@ -399,7 +399,13 @@ export function GoalsTab({
               type="submit"
               disabled={saving || recovery?.status === "saving" || recovery?.status === "complete"}
             >
-              {editing ? "Save goal" : recovery ? "Retry" : "Add goal"}
+              {editing
+                ? "Save goal"
+                : recovery?.goalId
+                  ? "Retry original plan"
+                  : recovery
+                    ? "Retry"
+                    : "Add goal"}
             </button>
             {editing || copying || createOnly || recovery?.goalId ? (
               <button
@@ -420,7 +426,7 @@ export function GoalsTab({
               : recovery.status === "complete"
                 ? "The goal and plan are saved. Exit to continue."
                 : recovery.goalId
-                  ? "This goal is saved. Retry the plan, or exit and keep the goal."
+                  ? "The goal is saved, but the plan could not be confirmed. Retry sends the original plan again. Exit keeps the goal; the plan may already be saved. You can change it in plan history."
                   : "The result is uncertain. Retry the original goal before starting another."}
           </p>
         ) : null}

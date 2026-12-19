@@ -17,6 +17,7 @@ type Attempt = {
   draft: GoalDraft;
   input: GoalInput;
   attemptId: string;
+  plan?: { fromMonth: string; monthlyCents: number };
   goalId?: string;
   status: "saving" | "uncertain" | "planFailed" | "complete";
   error?: string;
@@ -43,9 +44,10 @@ export const goalCreation = {
       draft,
       input,
       attemptId: crypto.randomUUID(),
+      plan: monthlyCents === undefined ? undefined : { fromMonth: draft.fromMonth, monthlyCents },
       status: "saving" as const,
     };
-    publish({ ...current, draft, status: "saving", error: undefined });
+    publish({ ...current, status: "saving", error: undefined });
     let goalId = current.goalId;
     try {
       if (!goalId) {
@@ -53,14 +55,14 @@ export const goalCreation = {
           body: { ...current.input, attemptId: current.attemptId },
         });
         goalId = goal.id;
-        publish({ ...current, draft, goalId, status: "saving" });
+        publish({ ...current, goalId, status: "saving" });
       }
-      if (monthlyCents !== undefined) {
+      if (current.plan) {
         await api("PUT", "/api/goal-plan", {
-          body: { goalId, fromMonth: draft.fromMonth, monthlyCents },
+          body: { goalId, ...current.plan },
         });
       }
-      publish({ ...current, draft, goalId, status: "complete" });
+      publish({ ...current, goalId, status: "complete" });
     } catch (error) {
       if (
         !goalId &&
@@ -75,7 +77,6 @@ export const goalCreation = {
       }
       publish({
         ...current,
-        draft,
         goalId,
         status: goalId ? "planFailed" : "uncertain",
         error: messageOf(error),

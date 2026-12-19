@@ -77,25 +77,29 @@ describe("goal creation recovery", () => {
     leave();
   });
 
-  it("retains a saved goal after plan failure and retries only the plan", async () => {
+  it("retries the exact plan after it was committed but its response was lost", async () => {
+    const savedPlans: unknown[] = [];
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(response({ id: "goal" }))
-      .mockResolvedValueOnce(response({ error: "Plan invalid" }, 400))
-      .mockResolvedValueOnce(response({}));
+      .mockImplementation(async (_url, options) => {
+        savedPlans.push(JSON.parse(options.body));
+        if (savedPlans.length === 1) throw new Error("response lost");
+        return response({});
+      });
     vi.stubGlobal("fetch", fetch);
     await goalCreation.save(draft, input, 1000);
-    expect(goalCreation.get()).toMatchObject({ status: "planFailed", goalId: "goal" });
-    await goalCreation.save({ ...draft, monthly: "20" }, input, 2000);
+    expect(goalCreation.get()).toMatchObject({ status: "planFailed", goalId: "goal", draft });
+    await goalCreation.save({ ...draft, monthly: "", fromMonth: "2027-01" }, input, undefined);
     expect(fetch.mock.calls.map((call) => call[0])).toEqual([
       "/api/goals",
       "/api/goal-plan",
       "/api/goal-plan",
     ]);
-    expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({
-      goalId: "goal",
-      monthlyCents: 2000,
-    });
+    expect(savedPlans).toEqual([
+      { goalId: "goal", fromMonth: "2026-01", monthlyCents: 1000 },
+      { goalId: "goal", fromMonth: "2026-01", monthlyCents: 1000 },
+    ]);
     expect(goalCreation.get()?.status).toBe("complete");
   });
 });
