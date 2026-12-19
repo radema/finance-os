@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Kysely, Selectable } from "kysely";
 import { z } from "zod";
 import { holdingsAt } from "../engine/holdings.ts";
@@ -116,12 +116,25 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
             .where("key", "=", key)
             .executeTakeFirst();
           if (receipt) {
-            const previous = JSON.parse(receipt.value) as Goal;
-            const { id: _id, plan: _plan, ...previousInput } = previous;
-            if (JSON.stringify(previousInput) !== JSON.stringify(input)) {
+            const [id, secret, fingerprint] = receipt.value.split(":");
+            if (!id || !secret || !fingerprint) {
+              throw new HttpError(410, "The goal from this creation attempt was deleted.");
+            }
+            const existing = await trx
+              .selectFrom("goal")
+              .select("id")
+              .where("id", "=", id)
+              .executeTakeFirst();
+            if (!existing) {
+              throw new HttpError(410, "The goal from this creation attempt was deleted.");
+            }
+            if (
+              createHmac("sha256", secret).update(JSON.stringify(input)).digest("hex") !==
+              fingerprint
+            ) {
               throw new HttpError(409, "This goal creation attempt has different details.");
             }
-            return previous;
+            return { id, ...input, plan: [] } satisfies Goal;
           }
         }
         const id = randomUUID();
@@ -131,9 +144,13 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
           .values({ id, ...toColumns(input) })
           .execute();
         if (key !== undefined) {
+          const secret = randomBytes(32).toString("hex");
+          const fingerprint = createHmac("sha256", secret)
+            .update(JSON.stringify(input))
+            .digest("hex");
           await trx
             .insertInto("meta")
-            .values({ key, value: JSON.stringify(goal) })
+            .values({ key, value: `${id}:${secret}:${fingerprint}` })
             .execute();
         }
         return goal;
@@ -179,6 +196,12 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
         .where("id", "=", id)
         .executeTakeFirstOrThrow();
       if (numDeletedRows === 0n) throw new HttpError(404, "goal not found");
+      await trx
+        .updateTable("meta")
+        .set({ value: id })
+        .where("key", "like", "goal-create:%")
+        .where("value", "like", `${id}:%`)
+        .execute();
       const settings = await loadDocument(trx, "settings", settingsSchema);
       if (settings.zainetto.goalId === id) {
         await saveDocument(trx, "settings", {

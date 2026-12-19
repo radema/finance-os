@@ -174,23 +174,68 @@ describe("Setup API", () => {
       expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(4);
     });
 
-    it("replays the original result after edit, deletion and restart without changing records", async () => {
+    it("retains only opaque references after deletion and returns gone after restart", async () => {
       const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
       const original = await createGoal({ attemptId });
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      const receipt = () =>
+        database.prepare("SELECT value FROM meta WHERE key = ?").get(`goal-create:${attemptId}`)
+          ?.value;
+      expect(receipt()).toMatch(new RegExp(`^${original.id}:[0-9a-f]{64}:[0-9a-f]{64}$`));
+      expect(String(receipt())).not.toContain(GOAL.name);
       await call("PUT", "/api/goals", { ...GOAL, id: original.id, name: "Edited" });
       expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
         original,
       );
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Edited", attemptId })).status,
+      ).toBe(409);
       expect((await call<Goal[]>("GET", "/api/goals")).body[0]?.name).toBe("Edited");
-      await call("DELETE", `/api/goals?id=${original.id}`);
+      expect((await call("DELETE", `/api/goals?id=${original.id}`)).status).toBe(200);
+      expect(receipt()).toBe(original.id);
+      expect(database.prepare("SELECT count(*) AS n FROM goal").get()?.n).toBe(0);
+      database.close();
       await stop?.();
       const server = await startServer({ dataDir, port: 0 });
       stop = server.close;
       url = server.url;
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(410);
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Different", attemptId })).status,
+      ).toBe(410);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+    });
+
+    it("rolls back goal creation if storing the receipt fails", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      database.exec(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON meta WHEN NEW.key LIKE 'goal-create:%' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+      );
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(500);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+      database.exec("DROP TRIGGER fail_receipt");
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId })).status).toBe(200);
+      database.close();
+    });
+
+    it("rolls back the receipt when goal deletion fails", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const original = await createGoal({ attemptId });
+      const defaults = (await call<{ zainetto: object }>("GET", "/api/settings")).body;
+      await call("PUT", "/api/settings", {
+        ...defaults,
+        zainetto: { ...defaults.zainetto, goalId: original.id },
+      });
+      const database = new DatabaseSync(join(dataDir, DATABASE_FILE));
+      database.exec(
+        "CREATE TRIGGER fail_document_write BEFORE UPDATE ON document BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+      );
+      expect((await call("DELETE", `/api/goals?id=${original.id}`)).status).toBe(500);
       expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
         original,
       );
-      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+      database.close();
     });
 
     it("rejects a probability outside 0-100% and a negative growth", async () => {
