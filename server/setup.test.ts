@@ -136,6 +136,63 @@ describe("Setup API", () => {
       expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
     });
 
+    it("replays a committed creation after a lost response and concurrent retries", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      await fetch(`${url}/api/goals`, {
+        method: "POST",
+        body: JSON.stringify({ ...GOAL, attemptId }),
+      });
+      const retries = await Promise.all(
+        Array.from({ length: 4 }, () => call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })),
+      );
+      expect(retries.map((retry) => retry.status)).toEqual([200, 200, 200, 200]);
+      expect(retries.every((retry) => retry.body.id === retries[0]?.body.id)).toBe(true);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(1);
+      expect(
+        (await call("POST", "/api/goals", { ...GOAL, name: "Different", attemptId })).status,
+      ).toBe(409);
+      expect((await call("POST", "/api/goals", { ...GOAL, attemptId: "invalid" })).status).toBe(
+        400,
+      );
+    });
+
+    it("creates one goal when the first requests arrive together", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () => call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })),
+      );
+      expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200]);
+      expect(new Set(responses.map((response) => response.body.id)).size).toBe(1);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(1);
+    });
+
+    it("keeps attempts distinct and preserves legacy identical creations", async () => {
+      const first = await createGoal({ attemptId: "a0f4c679-68a7-42c6-bc13-34f0e2d59372" });
+      const second = await createGoal({ attemptId: "b0f4c679-68a7-42c6-bc13-34f0e2d59372" });
+      const legacy = await Promise.all([createGoal(), createGoal()]);
+      expect(new Set([first.id, second.id, ...legacy.map((goal) => goal.id)]).size).toBe(4);
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toHaveLength(4);
+    });
+
+    it("replays the original result after edit, deletion and restart without changing records", async () => {
+      const attemptId = "a0f4c679-68a7-42c6-bc13-34f0e2d59372";
+      const original = await createGoal({ attemptId });
+      await call("PUT", "/api/goals", { ...GOAL, id: original.id, name: "Edited" });
+      expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
+        original,
+      );
+      expect((await call<Goal[]>("GET", "/api/goals")).body[0]?.name).toBe("Edited");
+      await call("DELETE", `/api/goals?id=${original.id}`);
+      await stop?.();
+      const server = await startServer({ dataDir, port: 0 });
+      stop = server.close;
+      url = server.url;
+      expect((await call<Goal>("POST", "/api/goals", { ...GOAL, attemptId })).body).toEqual(
+        original,
+      );
+      expect((await call<Goal[]>("GET", "/api/goals")).body).toEqual([]);
+    });
+
     it("rejects a probability outside 0-100% and a negative growth", async () => {
       expect((await call("POST", "/api/goals", { ...GOAL, minProb: 1.2 })).status).toBe(400);
       expect(

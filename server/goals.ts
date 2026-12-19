@@ -102,14 +102,45 @@ export function registerGoalRoutes(router: Router, db: Kysely<DB>): void {
       }),
   );
 
-  router.route("POST", "/api/goals", goalInputSchema, async (input) => {
-    const id = randomUUID();
-    await db
-      .insertInto("goal")
-      .values({ id, ...toColumns(input) })
-      .execute();
-    return { id, ...input, plan: [] } satisfies Goal;
-  });
+  router.route(
+    "POST",
+    "/api/goals",
+    goalInputSchema.extend({ attemptId: z.uuid().optional() }),
+    async ({ attemptId, ...input }) => {
+      const create = async (trx: Kysely<DB>) => {
+        const key = attemptId === undefined ? undefined : `goal-create:${attemptId}`;
+        if (key !== undefined) {
+          const receipt = await trx
+            .selectFrom("meta")
+            .select("value")
+            .where("key", "=", key)
+            .executeTakeFirst();
+          if (receipt) {
+            const previous = JSON.parse(receipt.value) as Goal;
+            const { id: _id, plan: _plan, ...previousInput } = previous;
+            if (JSON.stringify(previousInput) !== JSON.stringify(input)) {
+              throw new HttpError(409, "This goal creation attempt has different details.");
+            }
+            return previous;
+          }
+        }
+        const id = randomUUID();
+        const goal = { id, ...input, plan: [] } satisfies Goal;
+        await trx
+          .insertInto("goal")
+          .values({ id, ...toColumns(input) })
+          .execute();
+        if (key !== undefined) {
+          await trx
+            .insertInto("meta")
+            .values({ key, value: JSON.stringify(goal) })
+            .execute();
+        }
+        return goal;
+      };
+      return db.transaction().execute(create);
+    },
+  );
 
   router.route(
     "PUT",
