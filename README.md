@@ -145,6 +145,45 @@ This starts the API at `127.0.0.1:8716` and Vite at **http://127.0.0.1:8717**, w
 the server. Stop any installed `gbi` instance first to free the API port. Without `GBI_DATA_DIR`,
 development uses the same default database as the installed app.
 
+### Check staged changes and PR commits
+
+Install the [MIT Gitleaks CLI](https://github.com/gitleaks/gitleaks/releases) matching
+`cat .gitleaks-version` on your Git PATH alongside Node 24 or newer. Choose the release archive for
+your OS and CPU, verify its SHA-256 against the release checksums, and extract the executable.
+Run these commands from the repository root before enabling the hook.
+
+```sh
+gitleaks version
+bash tools/test-check-changes.sh
+git config --show-origin --get core.hooksPath
+```
+
+The test uses synthetic data and real commits in a temporary repository. An unset hooks path
+prints nothing. If a hooks path already exists, integrate `.githooks/pre-commit` into that
+hook instead of replacing it. Otherwise opt in once per standalone clone with
+`git config --local core.hooksPath .githooks`. Local config is shared by linked worktrees.
+For a single linked checkout use `git config --worktree core.hooksPath .githooks` **only**
+when `git config --get extensions.worktreeConfig` already returns `true`.
+Otherwise use the manual commands to avoid changing other checkouts.
+
+```sh
+node tools/checkChanges.ts                   # both checks on the index
+node tools/checkChanges.ts origin/main HEAD  # both checks on each introduced commit
+```
+
+Use a current base ref and full history for the second command. The PR gate uses the event's
+base and head SHAs, so a later deletion cannot hide a finding. Both modes check names first,
+including force-added files, then scan patches for secrets. Neither mode edits files.
+Only root `fixtures/` and its subdirectories allow synthetic `.sqlite`, `.db`, `.xlsx` and
+`.csv` files. XML, database sidecars and ignored parent directories stay blocked.
+
+Review reported locations locally. Unstage personal files and keep them outside the repository.
+For a false positive, replace the example with harmless synthetic text or generate it at test
+time. Discuss any necessary narrow exception in review without posting the matched value.
+Remove findings from every affected commit before pushing and rotate any exposed credential.
+Rerun both commands. When upgrading Gitleaks, update the version file and the Linux x64
+archive checksum in the gate together, then repeat the disposable test.
+
 ### Submit a change
 
 1. Read [AGENTS.md](AGENTS.md), the [specification](.scratch/gbi-v1/spec.md), and
